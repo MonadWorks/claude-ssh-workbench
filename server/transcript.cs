@@ -6,10 +6,20 @@ using System.Globalization;
 using System.Text;
 using System.Collections;
 using System.Collections.Generic;
+using System.Security.AccessControl;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
 public static class WorkbenchTranscript {
+    public static void Rename(string file, string title) {
+        var record = new { type = "custom-title", customTitle = title, sessionId = Path.GetFileNameWithoutExtension(file) };
+        var bytes = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(record) + "\n");
+        // FILE_APPEND_DATA lets Windows append this single record atomically alongside Claude.
+        using (var stream = new FileStream(file, FileMode.Open, FileSystemRights.AppendData,
+                   FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.None)) {
+            stream.Write(bytes, 0, bytes.Length);
+        }
+    }
     static readonly Regex whitespace = new Regex(@"\s+");
     static readonly Regex internalLabel = new Regex(@"^(?:workbench-)?[0-9a-f-]{36}$", RegexOptions.IgnoreCase);
     static string Clean(string value) {
@@ -59,7 +69,10 @@ public static class WorkbenchTranscript {
                 catch (InvalidOperationException) { continue; }
                 if (Object.Equals(Get(row, "isSidechain"), true) || Object.Equals(Get(row, "isMeta"), true)) continue;
                 switch (Get(row, "type") as string) {
-                    case "custom-title": custom = Clean(Get(row, "customTitle") as string); break;
+                    case "custom-title":
+                        var name = (Get(row, "customTitle") as string ?? "").Trim();
+                        if (!internalLabel.IsMatch(name)) custom = name;
+                        break;
                     case "ai-title": auto = Clean(Get(row, "aiTitle") as string); break;
                     case "summary": summary = Clean(Get(row, "summary") as string); break;
                     case "last-prompt":

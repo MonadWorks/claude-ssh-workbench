@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, post } from "./api";
-import type { Bootstrap, HistoryItem, Session } from "../shared/types";
+import { api, patch, post } from "./api";
+import type { Bootstrap, HistoryItem, Session, TerminalUsage } from "../shared/types";
 import { conversationId } from "./sessionSelection";
 
 const TERMINAL_KEY = "claude-ssh-workbench.selected-session"; // Existing bookmarks.
 const NATIVE_KEY = "claude-ssh-workbench.selected-conversation";
+const DETACHED_KEY = "claude-ssh-workbench.detached";
 function bookmark(key: string) {
   try { return localStorage.getItem(key); } catch { return null; }
 }
@@ -14,11 +15,14 @@ export function useWorkbench() {
   const [config, setConfig] = useState<Bootstrap>();
   const [sessions, setSessions] = useState<Session[]>([]);
   const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [pendingTitles, setPendingTitles] = useState<Record<string, string>>({});
+  const snapshotVersion = useRef(0);
   const [historyError, setHistoryError] = useState("");
   const [selected, setSelected] = useState("");
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
   const [connected, setConnected] = useState(false);
+  const [usage, setUsage] = useState<TerminalUsage>();
   const [refreshing, setRefreshing] = useState(false);
   const [opening, setOpening] = useState("");
   const [loading, setLoading] = useState(true);
@@ -37,6 +41,7 @@ export function useWorkbench() {
   }, [selected, nativeId]);
 
   const select = useCallback((s: Session) => {
+    try { sessionStorage.removeItem(DETACHED_KEY); } catch { /* Optional storage. */ }
     setSessions((old) => [...old.filter((x) => x.id !== s.id), s]);
     setSelected(s.id);
   }, []);
@@ -44,9 +49,12 @@ export function useWorkbench() {
   const refresh = useCallback(() => {
     if (refreshingHistory.current) return refreshingHistory.current;
     setRefreshing(true);
+    const version = snapshotVersion.current;
     const task = api<Listing>("/history").then((data) => {
-      setHistory(data.sessions);
-      setSessions(data.terminals);
+      if (version === snapshotVersion.current) {
+        setHistory(data.sessions);
+        setSessions(data.terminals);
+      }
       setHistoryError("");
       return data;
     }).catch((e: Error) => { setHistoryError(e.message); return undefined; })
@@ -60,12 +68,17 @@ export function useWorkbench() {
     const version = intent.current;
     setLoading(true);
     const task = (async () => {
+      const snapshot = snapshotVersion.current;
       const data = await api<Bootstrap>("/bootstrap");
       setConfig(data);
-      setSessions(data.sessions);
-      setHistory(data.history);
+      if (snapshot === snapshotVersion.current) {
+        setSessions(data.sessions);
+        setHistory(data.history);
+        setPendingTitles(data.pendingTitles ?? {});
+      }
       const background = refresh();
       if (intent.current !== version) return;
+      try { if (sessionStorage.getItem(DETACHED_KEY)) return; } catch { /* Optional storage. */ }
       const lastTerminal = bookmark(TERMINAL_KEY);
       const legacy = data.sessions.find((s) => s.id === lastTerminal);
       const previous = bookmark(NATIVE_KEY) || (legacy ? conversationId(legacy) : lastTerminal);
@@ -94,10 +107,16 @@ export function useWorkbench() {
       socket.onopen = () => { if (!disposed) setConnected(true); };
       socket.onmessage = ({ data }) => {
         const message = JSON.parse(data);
-        if (!disposed && message.type === "sessions") setSessions(message.sessions);
+        if (!disposed && message.type === "sessions") {
+          ++snapshotVersion.current;
+          setSessions(message.sessions);
+          if (message.history) setHistory(message.history);
+          if (message.pendingTitles) setPendingTitles(message.pendingTitles);
+          setUsage(message.terminalUsage);
+        }
       };
       socket.onclose = () => {
-        if (!disposed) { setConnected(false); retry = setTimeout(connect, 2000); }
+        if (!disposed) { setConnected(false); setUsage(undefined); retry = setTimeout(connect, 2000); }
       };
       socket.onerror = () => socket.close();
     };
@@ -127,7 +146,17 @@ export function useWorkbench() {
     // Enter also confirms menus. Only a timestamp read from Claude can move a row.
     void (async () => { await refreshingHistory.current; await refresh(); })();
   }, [refresh]);
-  return { onSubmit, config, sessions, history, historyError, selected, revision, session, error, setError,
+  const disconnect = () => {
+    ++intent.current;
+    setOpening("");
+    setError("");
+    setSelected("");
+    try { sessionStorage.setItem(DETACHED_KEY, "1"); } catch { /* Optional storage. */ }
+  };
+  const rename = async (id: string, title: string) => {
+    await patch("/conversations/" + encodeURIComponent(id) + "/title", { title });
+  };
+  return { onSubmit, config, sessions, history, pendingTitles, rename, historyError, selected, revision, session, error, setError, usage, disconnect,
     connected, loading, opening, restore, refreshing, refresh, create: (cwd: string) => activate({ cwd }),
     resume: (item: HistoryItem, terminal?: Session) => {
       if (terminal && (terminal.status === "idle" || terminal.status === "connecting") &&

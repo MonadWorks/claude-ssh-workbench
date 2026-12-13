@@ -703,6 +703,15 @@ h2::after {
 }
 
 /* Session cards: each carries a blade colored by its terminal state. */
+.session-card { position: relative; }
+.session-card .session-row { padding-right: 40px; }
+.session-card .session-rename {
+  position: absolute; right: 5px; top: 6px; padding: 3px; min-width: 30px;
+  font: 18px/1.4 sans-serif; text-align: center;
+}
+.session-name-form { padding: 8px 0; }
+.session-name-form button { margin: 5px 6px 0 0; }
+.session-name-form p { color: var(--sith); }
 .session-row {
   --blade: #56627e;
   display: flex;
@@ -881,7 +890,7 @@ h2::after {
 }
 @container terminal (max-width: 600px) {
   .vb-status, .viewport-bar .reticle, .viewport-bar .blade { display: none; }
-  .viewport-bar { gap: 8px; padding-inline: 12px; }
+  .viewport-bar { gap: 8px; padding-inline: 12px; flex-wrap: wrap; }
 }
 .viewport-bar[data-status="idle"] {
   --blade: var(--jedi);

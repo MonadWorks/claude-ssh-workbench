@@ -15,10 +15,15 @@ type Runtime = {
   screen: InstanceType<typeof Terminal>;
   serializer: InstanceType<typeof SerializeAddon>;
   output: TerminalOutput;
+  viewers: Set<WebSocket>;
   clients: Set<WebSocket>;
   ended: boolean;
 };
 const runtimes = new Map<string, Runtime>();
+const limit = 8;
+export function terminalUsage() {
+  return { used: runtimes.size, limit };
+}
 export function dimensions(cols: unknown, rows: unknown) {
   const c = Number(cols), r = Number(rows);
   if (!Number.isInteger(c) || !Number.isInteger(r) || c < 20 || c > 400 || r < 5 || r > 200)
@@ -33,7 +38,7 @@ function send(ws: WebSocket, data: unknown) {
 function start(s: Session, cols: number, rows: number): Runtime {
   const existing = runtimes.get(s.id);
   if (existing) return existing;
-  if (runtimes.size >= 8) throw new Error("At most 8 terminals can be open at once. Use /exit in one of them first.");
+  if (runtimes.size >= limit) throw new Error(`All ${limit} SSH connections are in use. Disconnect a terminal in another tab, then reconnect here.`);
   s.status = "connecting";
   s.error = undefined;
   changed();
@@ -48,13 +53,13 @@ function start(s: Session, cols: number, rows: number): Runtime {
     });
   } catch (e) { screen.dispose(); throw e; }
   const output = new TerminalOutput(screen);
-  const runtime: Runtime = { process, screen, serializer, output, clients: new Set(), ended: false };
+  const runtime: Runtime = { process, screen, serializer, output, viewers: new Set(), clients: new Set(), ended: false };
   runtimes.set(s.id, runtime);
-  // Answer cursor/device queries even while the browser is closed. Browser-side
-  // query replies are filtered so multiple viewers cannot duplicate them.
+  // Answer cursor/device queries once for all viewers.
   screen.onData((data) => { if (!runtime.ended) process.write(data); });
   let queued = 0;
   process.onData((data) => {
+    if (runtime.ended) return;
     if (s.status === "connecting") { s.status = "idle"; changed(); }
     queued += data.length;
     if (queued > 1024 * 1024) process.pause();
@@ -66,16 +71,20 @@ function start(s: Session, cols: number, rows: number): Runtime {
   });
   process.onExit(({ exitCode }) => {
     runtime.ended = true;
-    runtimes.delete(s.id);
-    s.status = exitCode === 0 ? "stopped" : "error";
-    s.error = exitCode === 0 ? undefined : `The remote terminal exited (${exitCode}). Check the terminal output, then retry.`;
-    changed(true);
+    const error = exitCode === 0 ? undefined : `The remote terminal exited (${exitCode}). Check the terminal output, then retry.`;
+    if (runtimes.get(s.id) === runtime) {
+      runtimes.delete(s.id);
+      s.status = error ? "error" : "stopped";
+      s.error = error;
+      changed();
+    }
     output.after(() => {
-      for (const ws of runtime.clients) {
-        send(ws, { type: "exit", code: exitCode, error: s.error });
+      for (const ws of runtime.viewers) {
+        send(ws, { type: "exit", code: exitCode, error });
         ws.close(1000);
       }
       runtime.clients.clear();
+      runtime.viewers.clear();
       output.dispose();
       screen.dispose();
     });
@@ -94,8 +103,20 @@ export function attachTerminal(ws: WebSocket, id: string, cols: number, rows: nu
     ws.close(1000);
     return;
   }
-  ws.on("close", () => runtime.clients.delete(ws));
-  ws.on("error", () => runtime.clients.delete(ws));
+  // A viewer owns a slot even while its initial screen snapshot is pending.
+  runtime.viewers.add(ws);
+  ws.once("close", () => {
+    runtime.clients.delete(ws);
+    runtime.viewers.delete(ws);
+    if (runtime.viewers.size || runtime.ended || runtimes.get(id) !== runtime) return;
+    runtimes.delete(id);
+    runtime.ended = true;
+    s.status = "stopped";
+    s.error = undefined;
+    changed();
+    runtime.process.kill(); // Local SSH viewer only. The remote supervisor owns Claude.
+  });
+  ws.on("error", () => ws.terminate());
   ws.on("message", (raw, binary) => {
     if (binary || runtime.ended) return;
     try {

@@ -55,20 +55,41 @@ export function createSession(input: { resumeId?: string; cwd?: string; title?: 
   return s;
 }
 export interface Binding { terminalId: string; id: string; cwd: string }
-export interface HistoryDelta { sessions: HistoryItem[]; unchanged: string[] }
+export interface HistoryDelta { sessions: HistoryItem[]; unchanged: string[]; renamed?: Record<string, string> }
 const historyFile = path.join(STATE_DIR, "history.json");
 export let history: HistoryItem[] = [];
+export let pendingTitles: Record<string, string> = {};
 let bindings: Binding[] = [];
 if (existsSync(historyFile)) {
   const cached = JSON.parse(readFileSync(historyFile, "utf8"));
-  if (cached.host === HOST) history = cached.sessions;
+  if (cached.host === HOST) {
+    history = cached.sessions;
+    pendingTitles = cached.pendingTitles ?? {};
+  }
+}
+function saveHistory() {
+  writeFileSync(historyFile + ".tmp", JSON.stringify({ host: HOST, sessions: history, pendingTitles }), { mode: 0o600 });
+  renameSync(historyFile + ".tmp", historyFile);
+}
+export function renameConversation(id: string, value: unknown) {
+  if (!history.some((h) => h.id === id) && ![...sessions.values()].some((s) => (s.conversationId || s.id) === id))
+    throw new Error("Conversation not found");
+  const title = typeof value === "string" ? value.trim() : "";
+  if (!title || title.length > 200 || /[\u0000-\u001f\u007f]/.test(title))
+    throw new Error("Enter a name between 1 and 200 characters on one line.");
+  pendingTitles[id] = title;
+  saveHistory();
+  updateMetadata();
+  return title;
 }
 export function syncHistory(delta: HistoryDelta) {
   const unchanged = new Set(delta.unchanged);
   history = [...history.filter((item) => unchanged.has(item.id)), ...delta.sessions]
     .sort((a, b) => (b.lastUserAt || 0) - (a.lastUserAt || 0) || a.id.localeCompare(b.id));
-  writeFileSync(historyFile + ".tmp", JSON.stringify({ host: HOST, sessions: history }), { mode: 0o600 });
-  renameSync(historyFile + ".tmp", historyFile);
+  for (const [id, title] of Object.entries(delta.renamed ?? {})) {
+    if (pendingTitles[id] === title && history.some((h) => h.id === id && h.title === title)) delete pendingTitles[id];
+  }
+  saveHistory();
   updateMetadata();
 }
 export function syncBindings(current: Binding[]) {
@@ -86,6 +107,8 @@ function updateMetadata() {
     const item = native.get(s.conversationId || s.id);
     if (item) Object.assign(s, { title: item.title, preview: item.preview, lastUserAt: item.lastUserAt,
       cwd: item.cwd, updatedAt: item.updatedAt, persisted: true });
+    const pending = pendingTitles[s.conversationId || s.id];
+    if (pending) s.title = pending;
   }
   changed(true);
 }

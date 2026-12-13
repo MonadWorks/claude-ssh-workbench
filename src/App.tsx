@@ -11,7 +11,6 @@ import { cssVars, emit, listen, useMotion } from "./motion";
 import { useUplink } from "./useUplink";
 
 const TITLE = "CLAUDE SSH WORKBENCH";
-const MAX_TERMINALS = 8; // Mirrors the backend's concurrent terminal cap.
 
 function Stardate() {
   const [now, setNow] = useState(() => new Date());
@@ -33,7 +32,6 @@ export default function App() {
   const [motion, setMotion] = useMotion();
   const s = w.session;
   const project = cwd ?? s?.cwd ?? w.config?.defaultCwd ?? "";
-  const live = w.sessions.filter((x) => x.status === "idle" || x.status === "connecting").length;
   const workspace = useRef<HTMLElement>(null);
   const energy = useRef<HTMLElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -82,14 +80,15 @@ export default function App() {
           <dt>Target host</dt>
           <dd><Decode text={w.config?.host || "—"} /></dd>
         </div>
-        <div className="pod" data-full={live >= MAX_TERMINALS || undefined}>
-          <dt>Terminals</dt>
+        <div className="pod" data-full={(w.usage && w.usage.used >= w.usage.limit) || undefined}
+          title="Sessions currently connected through this workbench. Tabs viewing the same session share one SSH connection.">
+          <dt>SSH connections</dt>
           <dd>
             <span className="cells" aria-hidden="true">
-              {Array.from({ length: MAX_TERMINALS }, (_, i) =>
-                <i key={i} className={i < live ? "lit" : undefined} style={cssVars({ "--i": i })} />)}
+              {Array.from({ length: w.usage?.limit ?? 0 }, (_, i) =>
+                <i key={i} className={i < w.usage!.used ? "lit" : undefined} style={cssVars({ "--i": i })} />)}
             </span>
-            {live}/{MAX_TERMINALS}
+            {w.usage ? `${w.usage.used}/${w.usage.limit}` : "—"}
           </dd>
         </div>
         <div className="pod">
@@ -114,6 +113,7 @@ export default function App() {
     </div> : null}
     <main className="workspace" ref={workspace}>
       <SessionSidebar opening={w.opening} sessions={w.sessions} history={w.history} selected={w.selected} cwd={project}
+        pendingTitles={w.pendingTitles} onRename={w.rename}
         historyError={w.historyError} refreshing={w.refreshing} onRefresh={() => void w.refresh()}
         onCwd={setCwd} onCreate={() => void w.create(project)}
         onResume={(item, term) => { setCwd(null); void w.resume(item, term); }} />
@@ -134,6 +134,8 @@ export default function App() {
               <UplinkIcon />Uplink
               {uplink.log.length ? <span className="badge">{uplink.log.length}</span> : null}
             </button>
+            {s ? <button onClick={w.disconnect}
+              title="Disconnect this tab. Claude keeps running on the remote host.">Disconnect</button> : null}
             <input ref={picker} type="file" multiple hidden
               onChange={(e) => { if (e.target.files?.length) void uplink.send(Array.from(e.target.files)); e.target.value = ""; }} />
             <svg className="reticle" viewBox="0 0 24 24" aria-hidden="true">

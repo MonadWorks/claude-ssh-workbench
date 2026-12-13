@@ -9,6 +9,8 @@ A minimal browser workbench for **the real Claude Code terminal on a remote Wind
 - Opens interactive Claude Code over SSH using the remote machine's existing login.
 - **Starts every new or resumed process with `--dangerously-skip-permissions`.** This intentionally allows Claude to run tools without approval. Use only with a remote account and workspace you are authorized to control. Claude may ask you to accept its native first-use bypass dialog once.
 - Lists remote conversations by Claude title or prompt, with a recent message, project and date. Search across projects. Reopening the page restores the previous selection, and a fresh browser starts at the conversation chooser.
+- Use the pencil beside a conversation to rename it without opening a terminal. The workbench saves the name locally and syncs it to Claude’s native session history as soon as the transcript is available. Renaming preserves the last-message order.
+- 点击侧栏会话旁的铅笔即可改名。名字先保存在本机，远端会话记录就绪后自动同步到 Claude，列表继续按你最后发消息的时间排序。
 - Hosts each terminal under Claude Code's **remote background supervisor**. Closing the browser, stopping the local backend, or losing SSH leaves the remote worker running. Reconnecting attaches to the same terminal.
 - Restores terminal colors, cursor, alternate screen, scrollback and unsent input when reattaching to a live process.
 - Checks for the actual remote transcript before deciding between `--session-id` and `--resume`. Saved sessions remain on the remote computer.
@@ -91,7 +93,8 @@ swiftc scripts/macos-image-uploader/Transfer.swift tests/image-uploader.swift -o
 
 ## Session behavior and limits
 
-- Up to 8 simultaneous local terminal connections and 200 local session entries. Remote background workers continue after detaching; use `/exit` inside a worker or `claude stop <job-id>` on the remote host to stop one explicitly.
+- **SSH connections** shows how many distinct terminals currently have a browser viewer, up to 8 across all tabs. Tabs viewing the same terminal share one slot. Switching sessions, closing the last tab or clicking **Disconnect** releases its slot and leaves Claude running remotely. A deliberately disconnected tab stays disconnected on reload. The workbench keeps up to 200 local session entries.
+- 页头 **SSH connections** 显示浏览器当前连接的不同终端数。多个标签页看同一个会话只占一份。切走、关闭最后一个标签页或点击 **Disconnect** 就会释放连接，远端 Claude 继续运行，可从左侧列表接回。
 - Refresh and tab switches reattach to the existing terminal; they do not resend prompts or start a second process for the same session.
 - New terminals are started using `claude --bg --exec` and viewed using `claude attach`. The remote supervisor owns the PTY and Claude process; SSH owns only the viewer. Live reconnects preserve running work and unsent terminal input. This does not survive a remote reboot or shutdown, remote network loss, an explicit stop, a process crash, or exhausted usage limits. A task can still pause for input.
 - A per-session remote file lock and a stable background-job name prevent duplicate workers when two tabs connect or a connection fails during startup. Completed workers resume from their saved Claude transcript on the next connection.
