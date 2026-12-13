@@ -22,5 +22,5 @@ export function conversationRows(sessions: Session[], history: HistoryItem[], se
     if (row?.terminal && (row.terminal.id === selected || s.id !== selected && row.terminal.status === "idle")) continue;
     rows.set(id, { item: row?.item || { ...s, id, size: 0 }, terminal: s });
   }
-  return [...rows.values()].sort((a,b) => b.item.updatedAt.localeCompare(a.item.updatedAt));
+  return [...rows.values()].sort((a,b) => (b.item.lastUserAt || 0) - (a.item.lastUserAt || 0) || a.item.id.localeCompare(b.item.id));
 }

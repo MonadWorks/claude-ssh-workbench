@@ -32,6 +32,7 @@ export function sshProcess(script: string): ChildProcessWithoutNullStreams {
 }
 const historyScript = readFileSync(path.join(ROOT, "server/history.ps1"), "utf8")
   .replace("/* TRANSCRIPT_READER */", () => readFileSync(path.join(ROOT, "server/transcript.cs"), "utf8"));
+const bindingsScript = readFileSync(path.join(ROOT, "server/bindings.ps1"), "utf8");
 const bridge = readFileSync(path.join(ROOT, "server/remote.ps1"), "utf8");
 export async function remote<T>(
   request: Record<string, unknown>,
@@ -41,7 +42,7 @@ export async function remote<T>(
     "base64",
   );
   const script = `$request=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${payload}')) | ConvertFrom-Json;\n` +
-    (request.op === "sessions" ? historyScript : bridge);
+    (request.op === "sessions" ? historyScript : request.op === "bindings" ? bindingsScript : bridge);
   const isHistory = request.op === "sessions";
   // The history scanner and its file fingerprints can exceed the Windows
   // command-line limit. Only this read uses compressed standard input.

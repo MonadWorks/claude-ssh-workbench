@@ -19,7 +19,7 @@ interface Props {
   opening: string;
   cwd: string;
   onCwd: (cwd: string) => void;
-  onResume: (s: HistoryItem) => void;
+  onResume: (s: HistoryItem, terminal?: Session) => void;
   onCreate: () => void;
 }
 export function SessionSidebar(p: Props) {
@@ -78,12 +78,12 @@ export function SessionSidebar(p: Props) {
           const project = item.cwd.split(/[\\/]/).filter(Boolean).at(-1) || item.cwd;
           return <button className="session-row" key={item.id}
             data-status={terminal?.status} aria-current={terminal?.id === p.selected ? "true" : undefined}
-            style={cssVars({ "--i": Math.min(i, 20) })} onClick={() => p.onResume(item)}
+            style={cssVars({ "--i": Math.min(i, 20) })} onClick={() => p.onResume(item, terminal)}
             title={[title, item.preview, item.cwd].filter(Boolean).join("\n")}>
             <i className="blade" aria-hidden="true" />
             <span>{title}</span>
             {item.preview && item.preview !== title ? <span className="session-preview">{item.preview}</span> : null}
-            <small>{p.opening === item.id ? "Opening… · " : ""}{project} · {new Date(item.updatedAt).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}
+            <small>{p.opening === item.id ? "Opening… · " : ""}{project}{item.lastUserAt ? " · " + new Date(item.lastUserAt).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" }) : ""}
               {terminal && terminal.status !== "stopped" ? " · " + STATUS_LABELS[terminal.status] : ""}</small>
           </button>;
         })}

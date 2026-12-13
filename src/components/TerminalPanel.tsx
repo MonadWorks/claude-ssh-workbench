@@ -20,8 +20,8 @@ const THEME = {
 };
 
 export interface TerminalHandle { paste: (text: string) => boolean; redraw: () => void; copy: () => void; }
-export const TerminalPanel = forwardRef<TerminalHandle, { sessionId: string }>(
-  function TerminalPanel({ sessionId }, ref) {
+export const TerminalPanel = forwardRef<TerminalHandle, { sessionId: string; onSubmit: () => void }>(
+  function TerminalPanel({ sessionId, onSubmit }, ref) {
     const host = useRef<HTMLDivElement>(null);
     const terminal = useRef<Terminal | null>(null);
     const writable = useRef(false);
@@ -61,6 +61,7 @@ export const TerminalPanel = forwardRef<TerminalHandle, { sessionId: string }>(
       let disposed = false, exited = false, socket: WebSocket;
       let retry: ReturnType<typeof setTimeout>, resizeTimer: ReturnType<typeof setTimeout>;
       let requestedSize = "";
+      let submitted: ReturnType<typeof setTimeout> | undefined;
       setNotice("Connecting to the remote terminal…");
       setEnded(false);
       setBoot("on");
@@ -121,6 +122,10 @@ export const TerminalPanel = forwardRef<TerminalHandle, { sessionId: string }>(
         if (!writable.current) return;
         // The server's VT emulator answers these device/cursor queries once.
         if (/^\x1b\[(?:\??\d+;\d+R|[?>]?[\d;]*c)$/.test(data)) return;
+        if (data === "\r" || data === "\n") {
+          clearTimeout(submitted);
+          submitted = setTimeout(onSubmit, 1000);
+        }
         scrollRepaint.input(data);
         emit("keystroke");
         for (let i = 0; i < data.length;) {
@@ -185,6 +190,7 @@ export const TerminalPanel = forwardRef<TerminalHandle, { sessionId: string }>(
         writable.current = false;
         clearTimeout(retry);
         clearTimeout(resizeTimer);
+        clearTimeout(submitted);
         observer.disconnect();
         term.textarea?.removeEventListener("focus", focus);
         redraw.current = () => {};
@@ -198,7 +204,7 @@ export const TerminalPanel = forwardRef<TerminalHandle, { sessionId: string }>(
         terminal.current = null;
         term.dispose();
       };
-    }, [sessionId, attempt]);
+    }, [sessionId, attempt, onSubmit]);
     return <section className="terminal-panel" aria-label="Claude Code terminal">
       <div className="terminal-host" ref={host} />
       {copyNotice ? <div className="terminal-copy-notice" role="status">{copyNotice}</div> : null}

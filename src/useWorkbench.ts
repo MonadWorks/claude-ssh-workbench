@@ -64,20 +64,22 @@ export function useWorkbench() {
       setConfig(data);
       setSessions(data.sessions);
       setHistory(data.history);
-      const remote = await refresh();
+      const background = refresh();
       if (intent.current !== version) return;
-      const terminals = remote?.terminals || data.sessions;
       const lastTerminal = bookmark(TERMINAL_KEY);
-      const legacy = terminals.find((s) => s.id === lastTerminal);
+      const legacy = data.sessions.find((s) => s.id === lastTerminal);
       const previous = bookmark(NATIVE_KEY) || (legacy ? conversationId(legacy) : lastTerminal);
-      const item = (remote?.sessions || data.history).find((h) => h.id === previous);
-      if (item && remote) {
-        const s = await post<Session>("/sessions", { resumeId: item.id, cwd: item.cwd });
-        if (intent.current === version) select(s);
-      } else {
-        const local = terminals.find((s) => conversationId(s) === previous);
-        if (local) select(local);
+      if (!previous) return;
+      const local = data.sessions.find((s) => conversationId(s) === previous);
+      if (local && (local.status === "idle" || local.status === "connecting")) {
+        select(local);
+        return;
       }
+      let item = data.history.find((h) => h.id === previous);
+      if (!item && !local) item = (await background)?.sessions.find((h) => h.id === previous);
+      if (intent.current !== version || (!local && !item)) return;
+      const s = await post<Session>("/sessions", { resumeId: previous, cwd: (item || local)!.cwd });
+      if (intent.current === version) select(s);
     })().catch((e: Error) => setError(e.message))
       .finally(() => { restoring.current = null; setLoading(false); });
     restoring.current = task;
@@ -121,7 +123,22 @@ export function useWorkbench() {
     } catch (e) { if (intent.current === version) setError((e as Error).message); }
     finally { if (intent.current === version) setOpening(""); }
   };
-  return { config, sessions, history, historyError, selected, revision, session, error, setError,
+  const onSubmit = useCallback(() => {
+    // Enter also confirms menus. Only a timestamp read from Claude can move a row.
+    void (async () => { await refreshingHistory.current; await refresh(); })();
+  }, [refresh]);
+  return { onSubmit, config, sessions, history, historyError, selected, revision, session, error, setError,
     connected, loading, opening, restore, refreshing, refresh, create: (cwd: string) => activate({ cwd }),
-    resume: (item: HistoryItem) => activate({ cwd: item.cwd, resumeId: item.id }) };
+    resume: (item: HistoryItem, terminal?: Session) => {
+      if (terminal && (terminal.status === "idle" || terminal.status === "connecting") &&
+        conversationId(terminal) === item.id) {
+        ++intent.current;
+        setOpening("");
+        setError("");
+        if (terminal.id === selected) setRevision((n) => n + 1);
+        select(terminal);
+        return;
+      }
+      return activate({ cwd: item.cwd, resumeId: item.id });
+    } };
 }

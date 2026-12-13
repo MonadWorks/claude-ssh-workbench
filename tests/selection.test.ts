@@ -11,7 +11,7 @@ test("a native switch highlights the right conversation while the original remai
   const rows = conversationRows([{ ...terminal, conversationId: "switched" }],
     [saved, { ...saved, id: "original", title: "之前的任务" }], terminal.id);
   assert.deepEqual(rows.map((r) => [r.item.title, r.terminal?.id]),
-    [["修复导出", "original"], ["之前的任务", undefined]]);
+    [["之前的任务", undefined], ["修复导出", "original"]]);
 });
 test("hide inactive empty launch records and preserve the selected draft", () => {
   const empty = { ...terminal, status: "stopped" as const };
@@ -22,4 +22,14 @@ test("hide inactive empty launch records and preserve the selected draft", () =>
 });
 test("legacy machine identifiers use the available human preview", () => {
   assert.equal(displayTitle({ ...terminal, title: "workbench-12345678-abcd-1234-abcd-123456789abc", preview: "检查分页" }), "检查分页");
+});
+
+test("only a new user message changes recency across refresh, tool output and reopening", () => {
+  const a = { ...saved, id: "a", lastUserAt: 100 };
+  const b = { ...saved, id: "b", lastUserAt: 200 };
+  const unknown = { ...saved, id: "c" };
+  const order = (items: HistoryItem[]) => conversationRows([], items, "").map((r) => r.item.id);
+  assert.deepEqual(order([a, unknown, b]), ["b", "a", "c"]);
+  assert.deepEqual(order([unknown, { ...a, updatedAt: "2030-01-01T00:00:00Z" }, b]), ["b", "a", "c"]);
+  assert.deepEqual(order([b, unknown, { ...a, lastUserAt: 300 }]), ["a", "b", "c"]);
 });

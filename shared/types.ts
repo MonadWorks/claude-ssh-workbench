@@ -8,6 +8,7 @@ export interface Session {
   persisted: boolean;
   conversationId?: string;
   preview?: string;
+  lastUserAt?: number;
   error?: string;
 }
 export interface HistoryItem {
@@ -17,6 +18,7 @@ export interface HistoryItem {
   updatedAt: string;
   size: number;
   preview?: string;
+  lastUserAt?: number;
 }
 export interface Entry { name: string; path: string; directory: boolean; size: number; }
 export interface Directory { path: string; parent: string | null; entries: Entry[]; truncated: boolean; }

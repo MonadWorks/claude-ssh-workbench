@@ -99,7 +99,7 @@ swiftc scripts/macos-image-uploader/Transfer.swift tests/image-uploader.swift -o
 - Native commands such as `/clear`, `/fork` or `/resume` can change Claude's session identity inside a terminal. While a workbench terminal is running, the sidebar follows the native conversation reported by its Claude process. History refreshes while the page is visible and when you return to the tab.
 - Status in the sidebar describes the terminal connection, not whether Claude is currently thinking. Read the native terminal for task status and prompts.
 - File and Git panels show the entire remote workspace. They do not provide per-session rollback.
-- Terminal scrollback is limited to 2,000 lines. Claude's complete transcripts remain remote. The history list includes the 100 most recently modified transcript files.
+- Terminal scrollback is limited to 2,000 lines. Claude's complete transcripts remain remote. Conversations are sorted by the time of the last user message. Assistant output, file writes and reopening a terminal keep its position. Conversations without a recorded user message time appear last.
 - The interface is a space-opera "bridge": a starfield that jumps to lightspeed when you switch sessions, an opening crawl while a terminal connects, and status shown as glowing blades. The **Warp FX** button in the header turns ambient motion off; that choice is remembered per browser, and the default follows the system's reduced-motion setting.
 
 ## Privacy and access

@@ -116,7 +116,7 @@ export default function App() {
       <SessionSidebar opening={w.opening} sessions={w.sessions} history={w.history} selected={w.selected} cwd={project}
         historyError={w.historyError} refreshing={w.refreshing} onRefresh={() => void w.refresh()}
         onCwd={setCwd} onCreate={() => void w.create(project)}
-        onResume={(item) => { setCwd(null); void w.resume(item); }} />
+        onResume={(item, term) => { setCwd(null); void w.resume(item, term); }} />
       <div className="viewport">
         <i className="energy" ref={energy} aria-hidden="true" />
         <div className="viewport-inner">
@@ -143,7 +143,7 @@ export default function App() {
             </svg>
           </div>
           <div className="session-area">
-            {s ? <TerminalPanel key={`${s.id}:${w.revision}`} ref={terminal} sessionId={s.id} />
+            {s ? <TerminalPanel key={`${s.id}:${w.revision}`} ref={terminal} onSubmit={w.onSubmit} sessionId={s.id} />
               : <div className="empty-state">
                 <Crawl status={w.loading ? "Restoring terminal…" : w.config ? "Choose a conversation or start a new session." : "The workbench is not connected."}>
                   {!w.loading && !w.config ? <button className="ignite" onClick={() => void w.restore()}><span>Retry</span></button> : null}

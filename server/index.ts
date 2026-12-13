@@ -4,7 +4,7 @@ import path from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
 import { DEFAULT_CWD, HOST, PORT, ROOT } from "./config.ts";
 import { remote } from "./ssh.ts";
-import { changes, createSession, getSession, sessions, history, syncHistory, type HistoryDelta } from "./sessions.ts";
+import { changes, createSession, getSession, sessions, history, syncHistory, syncBindings, type Binding, type HistoryDelta } from "./sessions.ts";
 import { attachTerminal, dimensions, shutdown } from "./terminal.ts";
 import { MAX_BATCH_BYTES, MAX_MANIFEST_BYTES, splitBatch, splitFiles, uploadImages, uploadFiles } from "./uploads.ts";
 
@@ -46,18 +46,25 @@ app.get("/api/status", async (_req, res) =>
   res.json(await remote({ op: "status" })),
 );
 let historyRequest: Promise<void> | undefined;
-let lastHistorySync = 0;
+let bindingRequest: Promise<void> | undefined;
+let bindingsUpdated = 0;
+function refreshBindings() {
+  if (Date.now() - bindingsUpdated < 3000) return;
+  return bindingRequest ??= remote<{ bindings: Binding[] }>({ op: "bindings" }, 15000)
+    .then(({ bindings }) => { syncBindings(bindings); bindingsUpdated = Date.now(); })
+    .finally(() => { bindingRequest = undefined; });
+}
 function refreshHistory() {
   if (!historyRequest) {
-    const known = Object.fromEntries(history.map((h) => [h.id, h.size + "|" + h.updatedAt]));
+    const known = Object.fromEntries(history.filter((h) => h.lastUserAt !== undefined).map((h) => [h.id, h.size + "|" + h.updatedAt]));
     historyRequest = remote<HistoryDelta>({ op: "sessions", known }, 90000)
-      .then((delta) => { syncHistory(delta); lastHistorySync = Date.now(); })
+      .then(syncHistory)
       .finally(() => { historyRequest = undefined; });
   }
   return historyRequest;
 }
 app.get("/api/history", async (_req, res) => {
-  await refreshHistory();
+  await Promise.all([refreshHistory(), refreshBindings()]);
   res.json({ sessions: history, terminals: [...sessions.values()] });
 });
 app.get("/api/directory", async (req, res) =>
@@ -73,7 +80,7 @@ app.get("/api/changes", async (req, res) =>
 );
 app.post("/api/sessions", async (req, res) => {
   // A worker may have changed conversations since the last visible refresh.
-  if (req.body.resumeId && (historyRequest || Date.now() - lastHistorySync > 3000)) await refreshHistory();
+  if (req.body.resumeId) await refreshBindings();
   res.json(createSession(req.body));
 });
 app.post("/api/files", express.raw({ type: "application/octet-stream", limit: MAX_BATCH_BYTES + MAX_MANIFEST_BYTES + 4 }), async (req, res) => {

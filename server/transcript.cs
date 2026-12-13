@@ -2,6 +2,7 @@
 // return only conversation labels and short text previews across SSH.
 using System;
 using System.IO;
+using System.Globalization;
 using System.Text;
 using System.Collections;
 using System.Collections.Generic;
@@ -35,6 +36,8 @@ public static class WorkbenchTranscript {
     }
     public static string[] Read(string file) {
         string cwd = "", custom = "", auto = "", summary = "", first = "", latest = "";
+        string sessionId = Path.GetFileNameWithoutExtension(file);
+        DateTimeOffset lastUser = DateTimeOffset.MinValue;
         var json = new JavaScriptSerializer();
         using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read,
                    FileShare.ReadWrite | FileShare.Delete, 65536, FileOptions.SequentialScan))
@@ -43,11 +46,13 @@ public static class WorkbenchTranscript {
             while ((line = reader.ReadLine()) != null) {
                 // API snapshots and tool output can be megabytes long. Claude
                 // serializes one compact JSON object per line, with type near the start.
-                if (line.Length > 524288 || line.StartsWith("{\"type\":\"api-", StringComparison.Ordinal)) continue;
+                if (line.StartsWith("{\"type\":\"api-", StringComparison.Ordinal)) continue;
                 int prefix = Math.Min(2048, line.Length);
                 if (line.IndexOf("\"type\":\"user\"", 0, prefix, StringComparison.Ordinal) < 0 &&
                     !line.StartsWith("{\"type\":\"custom-title\"") && !line.StartsWith("{\"type\":\"ai-title\"") &&
                     !line.StartsWith("{\"type\":\"summary\"") && !line.StartsWith("{\"type\":\"last-prompt\"")) continue;
+                if (line.Length > 524288 && line.IndexOf("\"type\":\"user\"", 0, prefix, StringComparison.Ordinal) < 0) continue;
+                json.MaxJsonLength = Math.Max(524288, line.Length);
                 IDictionary<string, object> row;
                 try { row = json.DeserializeObject(line) as IDictionary<string, object>; }
                 catch (ArgumentException) { continue; }
@@ -63,15 +68,33 @@ public static class WorkbenchTranscript {
                         break;
                     case "user":
                         cwd = Get(row, "cwd") as string ?? cwd;
+                        if (Object.Equals(Get(row, "isCompactSummary"), true) || Get(row, "toolUseResult") != null ||
+                            Get(row, "sourceToolAssistantUUID") != null || Get(row, "sourceToolUseID") != null) break;
                         var message = Get(row, "message") as IDictionary<string, object>;
-                        var text = Prompt(Get(message, "content"));
+                        var content = Get(message, "content");
+                        var text = Prompt(content);
+                        var blocks = content as IList;
+                        bool attachment = false, toolResult = false;
+                        if (blocks != null) foreach (var block in blocks) {
+                            var kind = Get(block as IDictionary<string, object>, "type") as string;
+                            if (kind == "image" || kind == "document") attachment = true;
+                            if (kind == "tool_result") toolResult = true;
+                        }
+                        DateTimeOffset sent;
+                        string owner = Get(row, "sessionId") as string;
+                        if (!toolResult && (text.Length > 0 || attachment) && (owner == null || owner == sessionId) &&
+                            DateTimeOffset.TryParse(Get(row, "timestamp") as string, CultureInfo.InvariantCulture,
+                                DateTimeStyles.AssumeUniversal, out sent) && sent > lastUser) lastUser = sent;
                         if (text.Length > 0) { if (first.Length == 0) first = text; latest = text; }
                         break;
                 }
             }
         }
         foreach (var title in new[] { custom, auto, summary, first, latest })
-            if (cwd.Length > 0 && title.Length > 0) return new[] { cwd, title, latest };
+            if (cwd.Length > 0 && title.Length > 0) return new[] { cwd, title, latest, lastUser == DateTimeOffset.MinValue ? "0" :
+                lastUser.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture) };
+        if (cwd.Length > 0 && lastUser != DateTimeOffset.MinValue)
+            return new[] { cwd, "Attachment", "", lastUser.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture) };
         return null;
     }
 }

@@ -8,7 +8,7 @@ test("restore both conversations after /resume changes a running terminal's nati
   const state = mkdtempSync(path.join(os.tmpdir(), "workbench-history-"));
   process.env.WORKBENCH_STATE_DIR = state;
   try {
-    const { createSession, syncHistory } = await import("../server/sessions.ts");
+    const { createSession, syncHistory, syncBindings } = await import("../server/sessions.ts");
     const cwd = "C:\\Projects\\test";
     const terminal = createSession({ cwd });
     const next = "11111111-2222-4333-8444-555555555555";
@@ -16,14 +16,15 @@ test("restore both conversations after /resume changes a running terminal's nati
     const items = [{ ...record, id: next, title: "Fix export" },
       { ...record, id: terminal.id, title: "Review changes" }];
     const bindings = [{ terminalId: terminal.id, id: next, cwd }];
-    syncHistory({ sessions: items, unchanged: [], bindings });
+    syncBindings(bindings);
+    syncHistory({ sessions: items, unchanged: [] });
     assert.equal(createSession({ resumeId: next }).id, terminal.id);
     const original = createSession({ resumeId: terminal.id });
     assert.notEqual(original.id, terminal.id);
     assert.equal(original.conversationId, terminal.id);
     assert.equal(original.title, "Review changes");
     assert.equal(original.persisted, true);
-    syncHistory({ sessions: [], unchanged: items.map((i) => i.id), bindings });
+    syncHistory({ sessions: [], unchanged: items.map((i) => i.id) });
     assert.equal(createSession({ resumeId: original.conversationId }).id, original.id);
     assert.equal(terminal.title, "Fix export");
   } finally { rmSync(state, { recursive: true, force: true }); }
