@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, patch, post } from "./api";
 import type { Bootstrap, HistoryItem, Session, SidebarPosition, SidebarPositions, TerminalUsage } from "../shared/types";
-import { conversationId } from "./sessionSelection";
+import { conversationId, displayTitle } from "./sessionSelection";
 
 const TERMINAL_KEY = "claude-ssh-workbench.selected-session"; // Existing bookmarks.
 const NATIVE_KEY = "claude-ssh-workbench.selected-conversation";
@@ -10,6 +10,8 @@ function bookmark(key: string) {
   try { return localStorage.getItem(key); } catch { return null; }
 }
 type Listing = { sessions: HistoryItem[]; terminals: Session[]; sidebarPositions: SidebarPositions };
+type OpenTarget = { cwd: string; resumeId?: string; title: string };
+type TerminalView = { key: number; session?: Session; opening?: OpenTarget; openError?: string };
 
 export function useWorkbench() {
   const [config, setConfig] = useState<Bootstrap>();
@@ -19,18 +21,17 @@ export function useWorkbench() {
   const [sidebarPositions, setSidebarPositions] = useState<SidebarPositions>({});
   const snapshotVersion = useRef(0);
   const [historyError, setHistoryError] = useState("");
-  const [selected, setSelected] = useState("");
-  const [revision, setRevision] = useState(0);
+  const [view, setView] = useState<TerminalView>({ key: 0 });
   const [error, setError] = useState("");
   const [connected, setConnected] = useState(false);
   const [usage, setUsage] = useState<TerminalUsage>();
   const [refreshing, setRefreshing] = useState(false);
-  const [opening, setOpening] = useState("");
   const [loading, setLoading] = useState(true);
   const intent = useRef(0);
   const restoring = useRef<Promise<void> | null>(null);
   const refreshingHistory = useRef<Promise<Listing | undefined> | null>(null);
-  const session = sessions.find((s) => s.id === selected);
+  const selected = view.session?.id ?? "";
+  const session = sessions.find((s) => s.id === selected) ?? view.session;
   const nativeId = session && conversationId(session);
   useEffect(() => {
     if (selected && nativeId) {
@@ -41,11 +42,22 @@ export function useWorkbench() {
     }
   }, [selected, nativeId]);
 
-  const select = useCallback((s: Session) => {
+  const select = useCallback((s: Session, key: number) => {
     try { sessionStorage.removeItem(DETACHED_KEY); } catch { /* Optional storage. */ }
     setSessions((old) => [...old.filter((x) => x.id !== s.id), s]);
-    setSelected(s.id);
+    setView({ key, session: s });
   }, []);
+
+  const activate = useCallback(async (target: OpenTarget, key = ++intent.current) => {
+    setView({ key, opening: target });
+    setError("");
+    try {
+      const s = await post<Session>("/sessions", { cwd: target.cwd, resumeId: target.resumeId });
+      if (intent.current === key) select(s, key);
+    } catch (e) {
+      if (intent.current === key) setView({ key, opening: target, openError: (e as Error).message });
+    }
+  }, [select]);
 
   const refresh = useCallback(() => {
     if (refreshingHistory.current) return refreshingHistory.current;
@@ -88,19 +100,19 @@ export function useWorkbench() {
       if (!previous) return;
       const local = data.sessions.find((s) => conversationId(s) === previous);
       if (local && (local.status === "idle" || local.status === "connecting")) {
-        select(local);
+        select(local, version);
         return;
       }
       let item = data.history.find((h) => h.id === previous);
       if (!item && !local) item = (await background)?.sessions.find((h) => h.id === previous);
       if (intent.current !== version || (!local && !item)) return;
-      const s = await post<Session>("/sessions", { resumeId: previous, cwd: (item || local)!.cwd });
-      if (intent.current === version) select(s);
-    })().catch((e: Error) => setError(e.message))
+      const target = (item || local)!;
+      await activate({ resumeId: previous, cwd: target.cwd, title: data.pendingTitles?.[previous] || displayTitle(target) }, version);
+    })().catch((e: Error) => { if (intent.current === version) setError(e.message); })
       .finally(() => { restoring.current = null; setLoading(false); });
     restoring.current = task;
     return task;
-  }, [refresh, select]);
+  }, [refresh, select, activate]);
 
   useEffect(() => {
     let disposed = false, retry: ReturnType<typeof setTimeout>, socket: WebSocket;
@@ -134,27 +146,13 @@ export function useWorkbench() {
     };
   }, [restore, refresh]);
 
-  const activate = async (input: { cwd: string; resumeId?: string }) => {
-    const version = ++intent.current;
-    setOpening(input.resumeId || "");
-    setError("");
-    try {
-      const s = await post<Session>("/sessions", input);
-      if (intent.current !== version) return;
-      if (s.id === selected) setRevision((n) => n + 1);
-      select(s);
-    } catch (e) { if (intent.current === version) setError((e as Error).message); }
-    finally { if (intent.current === version) setOpening(""); }
-  };
   const onSubmit = useCallback(() => {
     // Enter also confirms menus. Only a timestamp read from Claude can move a row.
     void (async () => { await refreshingHistory.current; await refresh(); })();
   }, [refresh]);
   const disconnect = () => {
-    ++intent.current;
-    setOpening("");
+    setView({ key: ++intent.current });
     setError("");
-    setSelected("");
     try { sessionStorage.setItem(DETACHED_KEY, "1"); } catch { /* Optional storage. */ }
   };
   const rename = async (id: string, title: string) => {
@@ -170,18 +168,16 @@ export function useWorkbench() {
       }
     } catch (e) { setError((e as Error).message); }
   };
-  return { onSubmit, config, sessions, history, pendingTitles, rename, sidebarPositions, move, historyError, selected, revision, session, error, setError, usage, disconnect,
-    connected, loading, opening, restore, refreshing, refresh, create: (cwd: string) => activate({ cwd }),
+  return { onSubmit, config, sessions, history, pendingTitles, rename, sidebarPositions, move, historyError, selected, view, session, error, setError, usage, disconnect,
+    connected, loading, restore, refreshing, refresh, create: (cwd: string) => activate({ cwd, title: "New session" }),
+    retryOpening: () => { if (view.opening) void activate(view.opening); },
     resume: (item: HistoryItem, terminal?: Session) => {
       if (terminal && (terminal.status === "idle" || terminal.status === "connecting") &&
         conversationId(terminal) === item.id) {
-        ++intent.current;
-        setOpening("");
         setError("");
-        if (terminal.id === selected) setRevision((n) => n + 1);
-        select(terminal);
+        select(terminal, ++intent.current);
         return;
       }
-      return activate({ cwd: item.cwd, resumeId: item.id });
+      return activate({ cwd: item.cwd, resumeId: item.id, title: pendingTitles[item.id] || displayTitle(item) });
     } };
 }

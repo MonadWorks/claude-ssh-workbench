@@ -31,7 +31,11 @@ export default function App() {
   const [cwd, setCwd] = useState<string | null>(null);
   const [motion, setMotion] = useMotion();
   const s = w.session;
-  const project = cwd ?? s?.cwd ?? w.config?.defaultCwd ?? "";
+  const { opening, openError } = w.view;
+  const viewing = Boolean(opening || s);
+  const status = openError ? "error" : opening ? "connecting" : s?.status;
+  const terminalCwd = opening?.cwd ?? s?.cwd;
+  const project = cwd ?? terminalCwd ?? w.config?.defaultCwd ?? "";
   const workspace = useRef<HTMLElement>(null);
   const energy = useRef<HTMLElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -39,7 +43,7 @@ export default function App() {
   const [dock, setDock] = useState(false);
   const host = w.config?.host || "remote host";
   // Every session switch (or reconnect of the same one) is a jump to lightspeed.
-  useEffect(() => { if (w.selected) emit("hyperspace"); }, [w.selected, w.revision]);
+  useEffect(() => { if (viewing) emit("hyperspace"); }, [viewing, w.view.key]);
   // Keystrokes surge through the viewport's energy border.
   useEffect(() => listen("keystroke", () => {
     if (motion) energy.current?.animate(
@@ -112,7 +116,7 @@ export default function App() {
       <button onClick={() => w.setError("")}>Dismiss</button>
     </div> : null}
     <main className="workspace" ref={workspace}>
-      <SessionSidebar opening={w.opening} sessions={w.sessions} history={w.history} selected={w.selected} cwd={project}
+      <SessionSidebar opening={opening?.resumeId} openFailed={Boolean(openError)} sessions={w.sessions} history={w.history} selected={w.selected} cwd={project}
         pendingTitles={w.pendingTitles} onRename={w.rename}
         positions={w.sidebarPositions} onMove={w.move}
         historyError={w.historyError} refreshing={w.refreshing} onRefresh={() => void w.refresh()}
@@ -121,11 +125,11 @@ export default function App() {
       <div className="viewport">
         <i className="energy" ref={energy} aria-hidden="true" />
         <div className="viewport-inner">
-          <div className="viewport-bar" data-status={s?.status}>
+          <div className="viewport-bar" data-status={status}>
             <i className="blade" aria-hidden="true" />
-            <span className="vb-title">{s ? <Decode text={displayTitle(s)} /> : "NO SIGNAL"}</span>
-            {s ? <span className="vb-status">{STATUS_LABELS[s.status]}</span> : null}
-            <span className="vb-path" title={s?.cwd}>{s?.cwd}</span>
+            <span className="vb-title">{opening ? opening.title : s ? <Decode text={displayTitle(s)} /> : "NO SIGNAL"}</span>
+            {status ? <span className="vb-status">{opening && !openError ? "Opening…" : STATUS_LABELS[status]}</span> : null}
+            <span className="vb-path" title={terminalCwd}>{terminalCwd}</span>
             <button disabled={!s} onMouseDown={(e) => e.preventDefault()} onClick={() => terminal.current?.copy()}
               title="Drag to select terminal text, then copy to this computer">Copy</button>
             <button disabled={!s || s.status !== "idle"} onClick={() => terminal.current?.redraw()}
@@ -135,8 +139,8 @@ export default function App() {
               <UplinkIcon />Uplink
               {uplink.log.length ? <span className="badge">{uplink.log.length}</span> : null}
             </button>
-            {s ? <button onClick={w.disconnect}
-              title="Disconnect this tab. Claude keeps running on the remote host.">Disconnect</button> : null}
+            {viewing ? <button onClick={w.disconnect}
+              title={opening ? "Cancel opening this session" : "Disconnect this tab. Claude keeps running on the remote host."}>{opening ? "Cancel" : "Disconnect"}</button> : null}
             <input ref={picker} type="file" multiple hidden
               onChange={(e) => { if (e.target.files?.length) void uplink.send(Array.from(e.target.files)); e.target.value = ""; }} />
             <svg className="reticle" viewBox="0 0 24 24" aria-hidden="true">
@@ -146,7 +150,10 @@ export default function App() {
             </svg>
           </div>
           <div className="session-area">
-            {s ? <TerminalPanel key={`${s.id}:${w.revision}`} ref={terminal} onSubmit={w.onSubmit} sessionId={s.id} />
+            {openError ? <section className="terminal-panel"><div className="terminal-notice" role="alert">
+              <span>{openError}</span><button onClick={w.retryOpening}>Retry</button>
+            </div></section> : viewing ? <TerminalPanel key={w.view.key} ref={terminal} onSubmit={w.onSubmit}
+              sessionId={s?.id} openingTitle={opening?.title} />
               : <div className="empty-state">
                 <Crawl status={w.loading ? "Restoring terminal…" : w.config ? "Choose a conversation or start a new session." : "The workbench is not connected."}>
                   {!w.loading && !w.config ? <button className="ignite" onClick={() => void w.restore()}><span>Retry</span></button> : null}
@@ -160,7 +167,7 @@ export default function App() {
           {uplink.dragging ? <DropZone host={host} /> : null}
         </div>
       </div>
-      {project ? <FilePanel key={s?.id || project} cwd={s?.cwd || project} onAttach={(path) => {
+      {project ? <FilePanel key={`${w.view.key}:${terminalCwd || project}`} cwd={terminalCwd || project} onAttach={(path) => {
         if (!terminal.current?.paste(path)) w.setError("Wait for the terminal to connect before inserting a path.");
       }} /> : null}
     </main>

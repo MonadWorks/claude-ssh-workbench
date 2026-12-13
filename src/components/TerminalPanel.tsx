@@ -20,8 +20,8 @@ const THEME = {
 };
 
 export interface TerminalHandle { paste: (text: string) => boolean; redraw: () => void; copy: () => void; }
-export const TerminalPanel = forwardRef<TerminalHandle, { sessionId: string; onSubmit: () => void }>(
-  function TerminalPanel({ sessionId, onSubmit }, ref) {
+export const TerminalPanel = forwardRef<TerminalHandle, { sessionId?: string; openingTitle?: string; onSubmit: () => void }>(
+  function TerminalPanel({ sessionId, openingTitle, onSubmit }, ref) {
     const host = useRef<HTMLDivElement>(null);
     const terminal = useRef<Terminal | null>(null);
     const writable = useRef(false);
@@ -58,6 +58,7 @@ export const TerminalPanel = forwardRef<TerminalHandle, { sessionId: string; onS
       return true;
     }, redraw: () => redraw.current(), copy }), []);
     useEffect(() => {
+      if (!sessionId) return;
       let disposed = false, exited = false, socket: WebSocket;
       let retry: ReturnType<typeof setTimeout>, resizeTimer: ReturnType<typeof setTimeout>;
       let requestedSize = "";
@@ -208,7 +209,7 @@ export const TerminalPanel = forwardRef<TerminalHandle, { sessionId: string; onS
     return <section className="terminal-panel" aria-label="Claude Code terminal">
       <div className="terminal-host" ref={host} />
       {copyNotice ? <div className="terminal-copy-notice" role="status">{copyNotice}</div> : null}
-      {boot !== "off" ? <Crawl status={notice || "Jump complete"} exiting={boot === "exit"} />
+      {boot !== "off" ? <Crawl status={openingTitle ? `Opening ${openingTitle}…` : notice || "Jump complete"} exiting={boot === "exit"} />
         : notice ? <div className="terminal-notice" role="status">
           <span>{notice}</span>
           {ended ? <button onClick={() => setAttempt((n) => n + 1)}>Reconnect</button> : null}

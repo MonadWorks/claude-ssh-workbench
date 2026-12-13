@@ -976,8 +976,9 @@ h2::after {
   padding: 10px 6px 6px 14px;
   overflow: hidden;
   background: #04060d;
-  animation: holo-open 0.75s var(--ease-out) backwards;
 }
+.terminal-panel > .crawl { animation: none; }
+.terminal-panel .crawl-sky { animation: holo-open 0.75s var(--ease-out) backwards; }
 .terminal-host {
   width: 100%;
   height: 100%;

@@ -16,7 +16,8 @@ interface Props {
   refreshing: boolean;
   onRefresh: () => void;
   selected: string;
-  opening: string;
+  opening?: string;
+  openFailed: boolean;
   cwd: string;
   onCwd: (cwd: string) => void;
   onResume: (s: HistoryItem, terminal?: Session) => void;
@@ -33,7 +34,7 @@ export function SessionSidebar(p: Props) {
   const [saving, setSaving] = useState(false);
   const [renameError, setRenameError] = useState("");
   const [bottomOpen, setBottomOpen] = useState(false);
-  const rows = conversationRows(p.sessions, p.history, p.selected, p.positions);
+  const rows = conversationRows(p.sessions, p.history, p.selected || p.opening || "", p.positions);
   const query = search.trim().toLocaleLowerCase();
   const visible = rows.filter(({ item }) => [p.pendingTitles[item.id] || displayTitle(item), item.preview, item.cwd]
     .some((value) => value?.toLocaleLowerCase().includes(query)));
@@ -69,16 +70,18 @@ export function SessionSidebar(p: Props) {
       <button type="button" disabled={saving} onClick={() => setEditing("")}>Cancel</button>
       {renameError ? <p role="alert">{renameError}</p> : null}
     </form>;
+    const opening = p.opening === item.id;
+    const status = opening ? (p.openFailed ? "error" : "connecting") : terminal?.status;
     return <div className="session-card" key={item.id}><button className="session-row"
-      data-status={terminal?.status} aria-current={terminal?.id === p.selected ? "true" : undefined}
+      data-status={status} aria-current={opening || terminal?.id === p.selected ? "true" : undefined}
       style={cssVars({ "--i": Math.min(i, 20) })} onClick={() => p.onResume(item, terminal)}
       title={[title, item.preview, item.cwd].filter(Boolean).join("\n")}>
       <i className="blade" aria-hidden="true" />
       <span>{title}</span>
       {item.preview && item.preview !== title ? <span className="session-preview">{item.preview}</span> : null}
-      <small>{p.opening === item.id ? "Opening… · " : ""}{project}{item.lastUserAt ? " · " + new Date(item.lastUserAt).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" }) : ""}
+      <small>{opening ? (p.openFailed ? "Needs retry · " : "Opening… · ") : ""}{project}{item.lastUserAt ? " · " + new Date(item.lastUserAt).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" }) : ""}
         {p.pendingTitles[item.id] ? " · Name saved locally" : ""}
-        {terminal && terminal.status !== "stopped" ? " · " + STATUS_LABELS[terminal.status] : ""}</small>
+        {!opening && terminal && terminal.status !== "stopped" ? " · " + STATUS_LABELS[terminal.status] : ""}</small>
     </button>
       <div className="session-actions">
         <button aria-label={"Rename " + title} title="Rename session" disabled={saving}
