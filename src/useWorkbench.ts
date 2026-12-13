@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { api, patch, post } from "./api";
 import type { Bootstrap, HistoryItem, Session, SidebarPosition, SidebarPositions, TerminalUsage } from "../shared/types";
 import { conversationId, displayTitle } from "./sessionSelection";
+import { initialViews, terminalViews, type OpenTarget } from "./terminalViews";
 
 const TERMINAL_KEY = "claude-ssh-workbench.selected-session"; // Existing bookmarks.
 const NATIVE_KEY = "claude-ssh-workbench.selected-conversation";
@@ -10,8 +11,6 @@ function bookmark(key: string) {
   try { return localStorage.getItem(key); } catch { return null; }
 }
 type Listing = { sessions: HistoryItem[]; terminals: Session[]; sidebarPositions: SidebarPositions };
-type OpenTarget = { cwd: string; resumeId?: string; title: string };
-type TerminalView = { key: number; session?: Session; opening?: OpenTarget; openError?: string };
 
 export function useWorkbench() {
   const [config, setConfig] = useState<Bootstrap>();
@@ -21,7 +20,7 @@ export function useWorkbench() {
   const [sidebarPositions, setSidebarPositions] = useState<SidebarPositions>({});
   const snapshotVersion = useRef(0);
   const [historyError, setHistoryError] = useState("");
-  const [view, setView] = useState<TerminalView>({ key: 0 });
+  const [{ view, open }, dispatch] = useReducer(terminalViews, initialViews);
   const [error, setError] = useState("");
   const [connected, setConnected] = useState(false);
   const [usage, setUsage] = useState<TerminalUsage>();
@@ -45,17 +44,17 @@ export function useWorkbench() {
   const select = useCallback((s: Session, key: number) => {
     try { sessionStorage.removeItem(DETACHED_KEY); } catch { /* Optional storage. */ }
     setSessions((old) => [...old.filter((x) => x.id !== s.id), s]);
-    setView({ key, session: s });
+    dispatch({ type: "select", key, session: s });
   }, []);
 
   const activate = useCallback(async (target: OpenTarget, key = ++intent.current) => {
-    setView({ key, opening: target });
+    dispatch({ type: "opening", key, target });
     setError("");
     try {
       const s = await post<Session>("/sessions", { cwd: target.cwd, resumeId: target.resumeId });
       if (intent.current === key) select(s, key);
     } catch (e) {
-      if (intent.current === key) setView({ key, opening: target, openError: (e as Error).message });
+      if (intent.current === key) dispatch({ type: "opening", key, target, error: (e as Error).message });
     }
   }, [select]);
 
@@ -150,11 +149,24 @@ export function useWorkbench() {
     // Enter also confirms menus. Only a timestamp read from Claude can move a row.
     void (async () => { await refreshingHistory.current; await refresh(); })();
   }, [refresh]);
-  const disconnect = () => {
-    setView({ key: ++intent.current });
-    setError("");
-    try { sessionStorage.setItem(DETACHED_KEY, "1"); } catch { /* Optional storage. */ }
+  const disconnect = (key = view.key) => {
+    if (key === view.key) {
+      ++intent.current;
+      setError("");
+      if (!open.some((v) => v.key !== key)) {
+        try { sessionStorage.setItem(DETACHED_KEY, "1"); } catch { /* Optional storage. */ }
+      }
+    }
+    dispatch({ type: "close", key });
   };
+  const focusSession = (s: Session) => {
+    if (view.session?.id === s.id && open.some((v) => v.key === view.key)) return;
+    setError("");
+    select(s, ++intent.current);
+  };
+  const onTerminalState = useCallback((key: number, attached: boolean) => {
+    dispatch({ type: attached ? "attached" : "exited", key });
+  }, []);
   const rename = async (id: string, title: string) => {
     await patch("/conversations/" + encodeURIComponent(id) + "/title", { title });
   };
@@ -168,14 +180,16 @@ export function useWorkbench() {
       }
     } catch (e) { setError((e as Error).message); }
   };
-  return { onSubmit, config, sessions, history, pendingTitles, rename, sidebarPositions, move, historyError, selected, view, session, error, setError, usage, disconnect,
+  return { onSubmit, config, sessions, history, pendingTitles, rename, sidebarPositions, move, historyError, selected, view, open, onTerminalState, focusSession, session, error, setError, usage, disconnect,
     connected, loading, restore, refreshing, refresh, create: (cwd: string) => activate({ cwd, title: "New session" }),
     retryOpening: () => { if (view.opening) void activate(view.opening); },
     resume: (item: HistoryItem, terminal?: Session) => {
+      const retained = open.map((v) => sessions.find((s) => s.id === v.session.id) ?? v.session)
+        .find((s) => conversationId(s) === item.id);
+      if (retained) return focusSession(retained);
       if (terminal && (terminal.status === "idle" || terminal.status === "connecting") &&
         conversationId(terminal) === item.id) {
-        setError("");
-        select(terminal, ++intent.current);
+        focusSession(terminal);
         return;
       }
       return activate({ cwd: item.cwd, resumeId: item.id, title: pendingTitles[item.id] || displayTitle(item) });

@@ -967,6 +967,20 @@ h2::after {
   min-height: 0;
   min-width: 0;
 }
+.open-terminals {
+  flex: none; display: flex; flex-wrap: wrap; gap: 4px; align-items: center;
+  max-height: 80px; overflow: auto; padding: 5px 12px 5px 24px; border-bottom: 1px solid var(--line);
+}
+.open-terminal { display: flex; align-items: stretch; min-width: 0; max-width: 100%; border: 1px solid var(--line); }
+.open-terminal[data-current] { border-color: var(--jedi); }
+.open-terminal button { padding: 3px 7px; border: 0; clip-path: none; letter-spacing: normal; text-transform: none; }
+.open-terminal button:first-child {
+  max-width: 22ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: 500 12px/1.4 var(--body);
+}
+.open-terminal button:last-child { flex: none; min-width: 24px; }
+.terminal-panel[aria-hidden="true"] {
+  position: absolute; inset: 0; opacity: 0; pointer-events: none;
+}
 /* No transforms here: xterm measures glyphs from the live layout. */
 .terminal-panel {
   position: relative;

@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
@@ -19,12 +19,25 @@ const THEME = {
   brightBlue: "#7fc1ff", brightMagenta: "#dcaaff", brightCyan: "#8be6ff", brightWhite: "#ffffff",
 };
 
-export interface TerminalHandle { paste: (text: string) => boolean; redraw: () => void; copy: () => void; }
-export const TerminalPanel = forwardRef<TerminalHandle, { sessionId?: string; openingTitle?: string; onSubmit: () => void }>(
-  function TerminalPanel({ sessionId, openingTitle, onSubmit }, ref) {
+export interface TerminalHandle { paste: (text: string) => boolean; redraw: () => void; copy: () => void; focus: () => void; }
+interface Props {
+  sessionId?: string;
+  openingTitle?: string;
+  active: boolean;
+  panelKey: number;
+  onTerminalState: (key: number, attached: boolean) => void;
+  onSubmit: () => void;
+}
+export const TerminalPanel = forwardRef<TerminalHandle, Props>(
+  function TerminalPanel({ sessionId, openingTitle, active, panelKey, onTerminalState, onSubmit }, ref) {
     const host = useRef<HTMLDivElement>(null);
     const terminal = useRef<Terminal | null>(null);
     const writable = useRef(false);
+    const visible = useRef(active);
+    useLayoutEffect(() => {
+      visible.current = active;
+      if (active && writable.current) terminal.current?.focus();
+    }, [active]);
     const redraw = useRef<() => void>(() => {});
     const [attempt, setAttempt] = useState(0);
     const [notice, setNotice] = useState("Connecting to the remote terminal…");
@@ -52,11 +65,13 @@ export const TerminalPanel = forwardRef<TerminalHandle, { sessionId?: string; op
       return () => clearTimeout(timer);
     }, [boot]);
     useImperativeHandle(ref, () => ({ paste(text) {
-      if (!writable.current || !terminal.current) return false;
+      if (!visible.current || !writable.current || !terminal.current) return false;
       terminal.current.paste(text);
       terminal.current.focus();
       return true;
-    }, redraw: () => redraw.current(), copy }), []);
+    }, redraw: () => redraw.current(), copy, focus: () => {
+      if (visible.current && writable.current) terminal.current?.focus();
+    } }), []);
     useEffect(() => {
       if (!sessionId) return;
       let disposed = false, exited = false, socket: WebSocket;
@@ -91,11 +106,11 @@ export const TerminalPanel = forwardRef<TerminalHandle, { sessionId?: string; op
         if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(value));
       };
       const scrollRepaint = new ScrollRepaint(() => {
-        if (!disposed && writable.current) send({ type: "input", data: "\x0c" });
+        if (visible.current && !disposed && writable.current) send({ type: "input", data: "\x0c" });
       });
       const selection = localTerminalSelection(term, () => scrollRepaint.cancel());
       const size = (force = false) => {
-        if (disposed || !writable.current || !host.current?.clientWidth || !host.current?.clientHeight) return;
+        if (!visible.current || disposed || !writable.current || !host.current?.clientWidth || !host.current?.clientHeight) return;
         const proposed = fit.proposeDimensions();
         if (!proposed) return;
         const cols = Math.max(20, Math.min(400, proposed.cols)), rows = Math.max(5, Math.min(200, proposed.rows));
@@ -120,7 +135,7 @@ export const TerminalPanel = forwardRef<TerminalHandle, { sessionId?: string; op
         term.focus();
       };
       const input = term.onData((data) => {
-        if (!writable.current) return;
+        if (!visible.current || !writable.current) return;
         // The server's VT emulator answers these device/cursor queries once.
         if (/^\x1b\[(?:\??\d+;\d+R|[?>]?[\d;]*c)$/.test(data)) return;
         if (data === "\r" || data === "\n") {
@@ -158,9 +173,10 @@ export const TerminalPanel = forwardRef<TerminalHandle, { sessionId?: string; op
             output.restore(message.cols, message.rows, message.data, () => {
               if (disposed || exited) return;
               writable.current = true;
+              onTerminalState(panelKey, true);
               if (message.data) live();
               size(true);
-              term.focus();
+              if (visible.current) term.focus();
             });
           } else if (message.type === "resize") {
             output.resize(message.cols, message.rows);
@@ -173,6 +189,7 @@ export const TerminalPanel = forwardRef<TerminalHandle, { sessionId?: string; op
             setEnded(true);
             setBoot("off");
             setNotice(message.error || "Terminal exited. Session history is kept.");
+            onTerminalState(panelKey, false);
           }
         };
         socket.onclose = () => {
@@ -205,8 +222,8 @@ export const TerminalPanel = forwardRef<TerminalHandle, { sessionId?: string; op
         terminal.current = null;
         term.dispose();
       };
-    }, [sessionId, attempt, onSubmit]);
-    return <section className="terminal-panel" aria-label="Claude Code terminal">
+    }, [sessionId, attempt, onSubmit, onTerminalState, panelKey]);
+    return <section className="terminal-panel" aria-label="Claude Code terminal" aria-hidden={!active} inert={!active}>
       <div className="terminal-host" ref={host} />
       {copyNotice ? <div className="terminal-copy-notice" role="status">{copyNotice}</div> : null}
       {boot !== "off" ? <Crawl status={openingTitle ? `Opening ${openingTitle}…` : notice || "Jump complete"} exiting={boot === "exit"} />

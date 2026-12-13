@@ -33,6 +33,8 @@ export default function App() {
   const s = w.session;
   const { opening, openError } = w.view;
   const viewing = Boolean(opening || s);
+  const panels = viewing && !openError && !w.open.some((tab) => tab.key === w.view.key)
+    ? [...w.open, w.view] : w.open;
   const status = openError ? "error" : opening ? "connecting" : s?.status;
   const terminalCwd = opening?.cwd ?? s?.cwd;
   const project = cwd ?? terminalCwd ?? w.config?.defaultCwd ?? "";
@@ -42,8 +44,7 @@ export default function App() {
   const uplink = useUplink(s?.id, (text) => terminal.current?.paste(text) ?? false);
   const [dock, setDock] = useState(false);
   const host = w.config?.host || "remote host";
-  // Every session switch (or reconnect of the same one) is a jump to lightspeed.
-  useEffect(() => { if (viewing) emit("hyperspace"); }, [viewing, w.view.key]);
+  useEffect(() => { if (opening && !openError) emit("hyperspace"); }, [opening, openError]);
   // Keystrokes surge through the viewport's energy border.
   useEffect(() => listen("keystroke", () => {
     if (motion) energy.current?.animate(
@@ -85,7 +86,7 @@ export default function App() {
           <dd><Decode text={w.config?.host || "—"} /></dd>
         </div>
         <div className="pod" data-full={(w.usage && w.usage.used >= w.usage.limit) || undefined}
-          title="Sessions currently connected through this workbench. Tabs viewing the same session share one SSH connection.">
+          title="Distinct connected terminals across all workbench windows. Close an open terminal with × to release its viewer.">
           <dt>SSH connections</dt>
           <dd>
             <span className="cells" aria-hidden="true">
@@ -121,13 +122,34 @@ export default function App() {
         positions={w.sidebarPositions} onMove={w.move}
         historyError={w.historyError} refreshing={w.refreshing} onRefresh={() => void w.refresh()}
         onCwd={setCwd} onCreate={() => void w.create(project)}
-        onResume={(item, term) => { setCwd(null); void w.resume(item, term); }} />
+        onResume={(item, term) => {
+          if (term?.id === w.selected) terminal.current?.focus();
+          setCwd(null); void w.resume(item, term);
+        }} />
       <div className="viewport">
         <i className="energy" ref={energy} aria-hidden="true" />
         <div className="viewport-inner">
+          {w.open.length > 0 && <nav className="open-terminals" aria-label="Open terminals in this browser tab">
+            {w.open.map((tab) => {
+              const current = w.sessions.find((entry) => entry.id === tab.session.id) ?? tab.session;
+              const title = displayTitle(current);
+              return <div className="open-terminal" key={tab.key} data-current={tab.key === w.view.key || undefined}>
+                <button title={title} aria-current={tab.key === w.view.key || undefined}
+                  onClick={() => {
+                    if (tab.key === w.view.key) terminal.current?.focus();
+                    setCwd(null); w.focusSession(current);
+                  }}>{title}</button>
+                <button title={`Close ${title}`} aria-label={`Close terminal · ${title}`}
+                  onClick={() => {
+                    if (tab.key !== w.view.key) terminal.current?.focus();
+                    w.disconnect(tab.key);
+                  }}>×</button>
+              </div>;
+            })}
+          </nav>}
           <div className="viewport-bar" data-status={status}>
             <i className="blade" aria-hidden="true" />
-            <span className="vb-title">{opening ? opening.title : s ? <Decode text={displayTitle(s)} /> : "NO SIGNAL"}</span>
+            <span className="vb-title">{opening ? opening.title : s ? displayTitle(s) : "NO SIGNAL"}</span>
             {status ? <span className="vb-status">{opening && !openError ? "Opening…" : STATUS_LABELS[status]}</span> : null}
             <span className="vb-path" title={terminalCwd}>{terminalCwd}</span>
             <button disabled={!s} onMouseDown={(e) => e.preventDefault()} onClick={() => terminal.current?.copy()}
@@ -139,8 +161,8 @@ export default function App() {
               <UplinkIcon />Uplink
               {uplink.log.length ? <span className="badge">{uplink.log.length}</span> : null}
             </button>
-            {viewing ? <button onClick={w.disconnect}
-              title={opening ? "Cancel opening this session" : "Disconnect this tab. Claude keeps running on the remote host."}>{opening ? "Cancel" : "Disconnect"}</button> : null}
+            {viewing ? <button onClick={() => w.disconnect()}
+              title={opening ? "Cancel opening this session" : "Close this terminal in this browser tab. Claude keeps running remotely."}>{opening ? "Cancel" : "Disconnect"}</button> : null}
             <input ref={picker} type="file" multiple hidden
               onChange={(e) => { if (e.target.files?.length) void uplink.send(Array.from(e.target.files)); e.target.value = ""; }} />
             <svg className="reticle" viewBox="0 0 24 24" aria-hidden="true">
@@ -150,11 +172,13 @@ export default function App() {
             </svg>
           </div>
           <div className="session-area">
+            {panels.map((panel) => <TerminalPanel key={panel.key} panelKey={panel.key}
+              active={panel.key === w.view.key} ref={panel.key === w.view.key ? terminal : null}
+              sessionId={panel.session?.id} openingTitle={panel.key === w.view.key ? opening?.title : undefined}
+              onTerminalState={w.onTerminalState} onSubmit={w.onSubmit} />)}
             {openError ? <section className="terminal-panel"><div className="terminal-notice" role="alert">
               <span>{openError}</span><button onClick={w.retryOpening}>Retry</button>
-            </div></section> : viewing ? <TerminalPanel key={w.view.key} ref={terminal} onSubmit={w.onSubmit}
-              sessionId={s?.id} openingTitle={opening?.title} />
-              : <div className="empty-state">
+            </div></section> : !viewing && <div className="empty-state">
                 <Crawl status={w.loading ? "Restoring terminal…" : w.config ? "Choose a conversation or start a new session." : "The workbench is not connected."}>
                   {!w.loading && !w.config ? <button className="ignite" onClick={() => void w.restore()}><span>Retry</span></button> : null}
                 </Crawl>

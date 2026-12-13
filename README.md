@@ -95,9 +95,10 @@ swiftc scripts/macos-image-uploader/Transfer.swift tests/image-uploader.swift -o
 
 ## Session behavior and limits
 
-- **SSH connections** shows how many distinct terminals currently have a browser viewer, up to 8 across all tabs. Tabs viewing the same terminal share one slot. Switching sessions, closing the last tab or clicking **Disconnect** releases its slot and leaves Claude running remotely. A deliberately disconnected tab stays disconnected on reload. The workbench keeps up to 200 local session entries.
-- 页头 **SSH connections** 显示浏览器当前连接的不同终端数。多个标签页看同一个会话只占一份。切走、关闭最后一个标签页或点击 **Disconnect** 就会释放连接，远端 Claude 继续运行，可从左侧列表接回。
-- Refresh and tab switches reattach to the existing terminal; they do not resend prompts or start a second process for the same session.
+- Open terminals appear above the terminal pane. Switching between them keeps each terminal, its screen and its SSH connection alive. Click **×** on any open terminal or **Disconnect** on the current one to close its viewer. Closing the browser tab releases all of its viewers. Remote Claude keeps running. Refreshing the page reconnects to the last selection.
+- **SSH connections** counts distinct connected terminals across all browser tabs, up to 8. Several viewers of the same terminal share one slot until the last viewer closes. The workbench keeps up to 200 local session entries.
+- 已打开的终端显示在终端区上方。会话之间切换时保留原画面和 SSH 连接。点名称旁的 **×** 可单独关闭该终端，也可以用 **Disconnect** 关闭当前终端。关闭浏览器标签页会释放该页的全部连接，远端 Claude 继续运行。刷新网页会重新连接上次选中的会话。
+- 页头 **SSH connections** 统计所有浏览器标签页实际连接的不同终端，上限为 8。多个标签页打开同一终端共用一个名额，最后一个连接关闭时释放。
 - New terminals are started using `claude --bg --exec` and viewed using `claude attach`. The remote supervisor owns the PTY and Claude process; SSH owns only the viewer. Live reconnects preserve running work and unsent terminal input. This does not survive a remote reboot or shutdown, remote network loss, an explicit stop, a process crash, or exhausted usage limits. A task can still pause for input.
 - A per-session remote file lock and a stable background-job name prevent duplicate workers when two tabs connect or a connection fails during startup. Completed workers resume from their saved Claude transcript on the next connection.
 - **Existing foreground sessions are not moved automatically.** Run `/bg` in the original live Claude session before leaving it. The workbench refuses to duplicate a known foreground conversation; after backgrounding, reopening that conversation attaches to its native background session. Already-disconnected foreground processes cannot safely be adopted by changing this launcher.
@@ -158,6 +159,8 @@ npm run check  # TypeScript/build + offline tests; no remote account required
 | `server/uploads.ts` | File batch validation, SFTP upload and SHA-256 verification |
 
 Offline tests cover bypass defaults, literal path quoting, terminal screen restoration, initial session selection, IME cleanup timing, and mixed file batch validation, filename sanitization, SFTP quoting and path insertion. Live integration requires your own authorized remote machine and is not run in CI.
+
+With Chrome installed, run `npm run build` and `npm run test:terminal-tabs` to check switching, draft and scroll preservation, and connection limits against an isolated local SSH fixture. 安装 Chrome 后可执行相同命令，验证终端切换、草稿、滚动位置和连接计数。
 
 For browser input regression checks, run `npx vite --host 127.0.0.1` and open `/tests/terminal-input.html` on the displayed development URL. Click **Run input regressions** to compare stock xterm against the fix for repeated Chinese text, then type with your actual OS input method in the fixed terminal. This page only displays received input locally; it makes no SSH connection. Synthetic composition events cover the stale-caret failure but do not replace testing with an OS IME. The fixture is excluded from the production build. `/tests/terminal-interaction.html` checks forward, reverse and multiline selection with remote mouse tracking enabled, single-click forwarding and CJK punctuation widths in WebGL/DOM renderers. Its Copy button supports a manual OS clipboard check using synthetic text.
 
