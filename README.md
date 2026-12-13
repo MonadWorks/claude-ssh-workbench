@@ -11,6 +11,8 @@ A minimal browser workbench for **the real Claude Code terminal on a remote Wind
 - Lists remote conversations by Claude title or prompt, with a recent message, project and date. Search across projects. Reopening the page restores the previous selection, and a fresh browser starts at the conversation chooser.
 - Use the pencil beside a conversation to rename it without opening a terminal. The workbench saves the name locally and syncs it to Claude’s native session history as soon as the transcript is available. Renaming preserves the last-message order.
 - 点击侧栏会话旁的铅笔即可改名。名字先保存在本机，远端会话记录就绪后自动同步到 Claude，列表继续按你最后发消息的时间排序。
+- Click **↓** to move a conversation into the collapsed **Moved to bottom** group. Search includes these conversations. **↑** returns one to its place in last-message order. This sidebar preference is saved on the workbench computer and shared across its tabs.
+- 点击 **↓** 可将会话收进列表末尾默认折叠的 **Moved to bottom** 分组。搜索也会显示其中的会话。点击 **↑** 即可按最后发言时间移回主列表。位置保存在工作台电脑上，各标签页同步。
 - Hosts each terminal under Claude Code's **remote background supervisor**. Closing the browser, stopping the local backend, or losing SSH leaves the remote worker running. Reconnecting attaches to the same terminal.
 - Restores terminal colors, cursor, alternate screen, scrollback and unsent input when reattaching to a live process.
 - Checks for the actual remote transcript before deciding between `--session-id` and `--resume`. Saved sessions remain on the remote computer.

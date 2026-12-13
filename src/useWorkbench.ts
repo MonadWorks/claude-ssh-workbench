@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, patch, post } from "./api";
-import type { Bootstrap, HistoryItem, Session, TerminalUsage } from "../shared/types";
+import type { Bootstrap, HistoryItem, Session, SidebarPosition, SidebarPositions, TerminalUsage } from "../shared/types";
 import { conversationId } from "./sessionSelection";
 
 const TERMINAL_KEY = "claude-ssh-workbench.selected-session"; // Existing bookmarks.
@@ -9,13 +9,14 @@ const DETACHED_KEY = "claude-ssh-workbench.detached";
 function bookmark(key: string) {
   try { return localStorage.getItem(key); } catch { return null; }
 }
-type Listing = { sessions: HistoryItem[]; terminals: Session[] };
+type Listing = { sessions: HistoryItem[]; terminals: Session[]; sidebarPositions: SidebarPositions };
 
 export function useWorkbench() {
   const [config, setConfig] = useState<Bootstrap>();
   const [sessions, setSessions] = useState<Session[]>([]);
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [pendingTitles, setPendingTitles] = useState<Record<string, string>>({});
+  const [sidebarPositions, setSidebarPositions] = useState<SidebarPositions>({});
   const snapshotVersion = useRef(0);
   const [historyError, setHistoryError] = useState("");
   const [selected, setSelected] = useState("");
@@ -54,6 +55,7 @@ export function useWorkbench() {
       if (version === snapshotVersion.current) {
         setHistory(data.sessions);
         setSessions(data.terminals);
+        if (data.sidebarPositions) setSidebarPositions(data.sidebarPositions);
       }
       setHistoryError("");
       return data;
@@ -75,6 +77,7 @@ export function useWorkbench() {
         setSessions(data.sessions);
         setHistory(data.history);
         setPendingTitles(data.pendingTitles ?? {});
+        setSidebarPositions(data.sidebarPositions ?? {});
       }
       const background = refresh();
       if (intent.current !== version) return;
@@ -112,6 +115,7 @@ export function useWorkbench() {
           setSessions(message.sessions);
           if (message.history) setHistory(message.history);
           if (message.pendingTitles) setPendingTitles(message.pendingTitles);
+          if (message.sidebarPositions) setSidebarPositions(message.sidebarPositions);
           setUsage(message.terminalUsage);
         }
       };
@@ -156,7 +160,17 @@ export function useWorkbench() {
   const rename = async (id: string, title: string) => {
     await patch("/conversations/" + encodeURIComponent(id) + "/title", { title });
   };
-  return { onSubmit, config, sessions, history, pendingTitles, rename, historyError, selected, revision, session, error, setError, usage, disconnect,
+  const move = async (id: string, position: SidebarPosition) => {
+    const version = snapshotVersion.current;
+    try {
+      const result = await patch<{ sidebarPositions: SidebarPositions }>("/conversations/" + encodeURIComponent(id) + "/position", { position });
+      if (snapshotVersion.current === version) {
+        ++snapshotVersion.current;
+        setSidebarPositions(result.sidebarPositions);
+      }
+    } catch (e) { setError((e as Error).message); }
+  };
+  return { onSubmit, config, sessions, history, pendingTitles, rename, sidebarPositions, move, historyError, selected, revision, session, error, setError, usage, disconnect,
     connected, loading, opening, restore, refreshing, refresh, create: (cwd: string) => activate({ cwd }),
     resume: (item: HistoryItem, terminal?: Session) => {
       if (terminal && (terminal.status === "idle" || terminal.status === "connecting") &&

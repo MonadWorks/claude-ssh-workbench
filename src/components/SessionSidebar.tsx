@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { HistoryItem, Session } from "../../shared/types";
+import type { HistoryItem, Session, SidebarPosition, SidebarPositions } from "../../shared/types";
 import { conversationRows, displayTitle } from "../sessionSelection";
 import { cssVars } from "../motion";
 
@@ -22,6 +22,8 @@ interface Props {
   onResume: (s: HistoryItem, terminal?: Session) => void;
   onCreate: () => void;
   pendingTitles: Record<string, string>;
+  positions: SidebarPositions;
+  onMove: (id: string, position: SidebarPosition) => Promise<void>;
   onRename: (id: string, title: string) => Promise<void>;
 }
 export function SessionSidebar(p: Props) {
@@ -30,11 +32,62 @@ export function SessionSidebar(p: Props) {
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
   const [renameError, setRenameError] = useState("");
-  const rows = conversationRows(p.sessions, p.history, p.selected);
+  const [bottomOpen, setBottomOpen] = useState(false);
+  const rows = conversationRows(p.sessions, p.history, p.selected, p.positions);
   const query = search.trim().toLocaleLowerCase();
   const visible = rows.filter(({ item }) => [p.pendingTitles[item.id] || displayTitle(item), item.preview, item.cwd]
     .some((value) => value?.toLocaleLowerCase().includes(query)));
   const projectPaths = [...new Set(rows.map(({ item }) => item.cwd))];
+  const recent = visible.filter(({ item }) => p.positions[item.id] !== "bottom");
+  const byId = new Map(visible.map((row) => [row.item.id, row]));
+  const bottom = Object.keys(p.positions).flatMap((id) => {
+    const row = byId.get(id);
+    return p.positions[id] === "bottom" && row ? [row] : [];
+  });
+  function renderRow({ item, terminal }: (typeof rows)[number], i: number) {
+    const title = p.pendingTitles[item.id] || displayTitle(item);
+    const atBottom = p.positions[item.id] === "bottom";
+    const moveLabel = atBottom ? "Return to recent" : "Move to bottom";
+    const project = item.cwd.split(/[\\/]/).filter(Boolean).at(-1) || item.cwd;
+    if (editing === item.id) return <form key={item.id} className="session-name-form" onSubmit={async (e) => {
+      e.preventDefault();
+      if (saving || !name.trim()) return;
+      setSaving(true);
+      try { await p.onRename(item.id, name.trim()); setEditing(""); }
+      catch (error) { setRenameError((error as Error).message); }
+      finally { setSaving(false); }
+    }}>
+      <label>Session name<input autoFocus value={name} maxLength={200} disabled={saving}
+        onFocus={(e) => e.target.select()} onChange={(e) => setName(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
+            return;
+          }
+          if (e.key === "Escape") setEditing("");
+        }} /></label>
+      <button type="submit" disabled={saving || !name.trim()}>Save</button>
+      <button type="button" disabled={saving} onClick={() => setEditing("")}>Cancel</button>
+      {renameError ? <p role="alert">{renameError}</p> : null}
+    </form>;
+    return <div className="session-card" key={item.id}><button className="session-row"
+      data-status={terminal?.status} aria-current={terminal?.id === p.selected ? "true" : undefined}
+      style={cssVars({ "--i": Math.min(i, 20) })} onClick={() => p.onResume(item, terminal)}
+      title={[title, item.preview, item.cwd].filter(Boolean).join("\n")}>
+      <i className="blade" aria-hidden="true" />
+      <span>{title}</span>
+      {item.preview && item.preview !== title ? <span className="session-preview">{item.preview}</span> : null}
+      <small>{p.opening === item.id ? "Opening… · " : ""}{project}{item.lastUserAt ? " · " + new Date(item.lastUserAt).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" }) : ""}
+        {p.pendingTitles[item.id] ? " · Name saved locally" : ""}
+        {terminal && terminal.status !== "stopped" ? " · " + STATUS_LABELS[terminal.status] : ""}</small>
+    </button>
+      <div className="session-actions">
+        <button aria-label={"Rename " + title} title="Rename session" disabled={saving}
+          onClick={() => { setEditing(item.id); setName(title); setRenameError(""); }}>✎</button>
+        <button aria-label={moveLabel + " · " + title} title={moveLabel}
+          onClick={() => void p.onMove(item.id, atBottom ? "recent" : "bottom")}>{atBottom ? "↑" : "↓"}</button>
+      </div>
+    </div>;
+  }
   return (
     <aside className="panel sessions-panel" aria-label="Projects and sessions">
       <span className="rail" aria-hidden="true">FLEET COMMAND</span>
@@ -67,7 +120,7 @@ export function SessionSidebar(p: Props) {
           />
         </label>
         <h2>
-          Conversations<span className="count">{visible.length}</span>
+          Conversations<span className="count">{recent.length}</span>
         </h2>
         {p.historyError ? <div className="history-notice" role="status">
           <p>Couldn’t refresh remote history. This list may be out of date. You can keep using a connected terminal.</p>
@@ -79,44 +132,17 @@ export function SessionSidebar(p: Props) {
             <p>{p.historyError}</p>
           </details>
         </div> : null}
-        {visible.map(({ item, terminal }, i) => {
-          const title = p.pendingTitles[item.id] || displayTitle(item);
-          const project = item.cwd.split(/[\\/]/).filter(Boolean).at(-1) || item.cwd;
-          if (editing === item.id) return <form key={item.id} className="session-name-form" onSubmit={async (e) => {
-            e.preventDefault();
-            if (saving || !name.trim()) return;
-            setSaving(true);
-            try { await p.onRename(item.id, name.trim()); setEditing(""); }
-            catch (error) { setRenameError((error as Error).message); }
-            finally { setSaving(false); }
-          }}>
-            <label>Session name<input autoFocus value={name} maxLength={200} disabled={saving}
-              onFocus={(e) => e.target.select()} onChange={(e) => setName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
-                  return;
-                }
-                if (e.key === "Escape") setEditing("");
-              }} /></label>
-            <button type="submit" disabled={saving || !name.trim()}>Save</button>
-            <button type="button" disabled={saving} onClick={() => setEditing("")}>Cancel</button>
-            {renameError ? <p role="alert">{renameError}</p> : null}
-          </form>;
-          return <div className="session-card" key={item.id}><button className="session-row"
-            data-status={terminal?.status} aria-current={terminal?.id === p.selected ? "true" : undefined}
-            style={cssVars({ "--i": Math.min(i, 20) })} onClick={() => p.onResume(item, terminal)}
-            title={[title, item.preview, item.cwd].filter(Boolean).join("\n")}>
-            <i className="blade" aria-hidden="true" />
-            <span>{title}</span>
-            {item.preview && item.preview !== title ? <span className="session-preview">{item.preview}</span> : null}
-            <small>{p.opening === item.id ? "Opening… · " : ""}{project}{item.lastUserAt ? " · " + new Date(item.lastUserAt).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" }) : ""}
-              {p.pendingTitles[item.id] ? " · Name saved locally" : ""}
-              {terminal && terminal.status !== "stopped" ? " · " + STATUS_LABELS[terminal.status] : ""}</small>
-          </button>
-            <button className="session-rename" aria-label={"Rename " + title} title="Rename session" disabled={saving}
-              onClick={() => { setEditing(item.id); setName(title); setRenameError(""); }}>✎</button>
-          </div>;
-        })}
+        {recent.map(renderRow)}
+        {bottom.length > 0 && <section className="bottom-sessions" aria-label="Moved to bottom">
+          {query ? <h3>Moved to bottom ({bottom.length})</h3> :
+            <button className="bottom-toggle" aria-expanded={bottomOpen} aria-controls="bottom-session-list"
+              onClick={() => setBottomOpen(!bottomOpen)}>
+              <span aria-hidden="true">{bottomOpen ? "▾" : "▸"}</span> Moved to bottom ({bottom.length})
+            </button>}
+          <div id="bottom-session-list" hidden={!query && !bottomOpen}>
+            {(query || bottomOpen) ? bottom.map(renderRow) : null}
+          </div>
+        </section>}
         {!visible.length ? <p className="muted void-note">
           {search ? "No conversations match your search." : p.refreshing ? "Loading conversations…" :
             "Your conversations will appear here when you start chatting."}</p> : null}

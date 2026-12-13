@@ -114,6 +114,7 @@ export default function App() {
     <main className="workspace" ref={workspace}>
       <SessionSidebar opening={w.opening} sessions={w.sessions} history={w.history} selected={w.selected} cwd={project}
         pendingTitles={w.pendingTitles} onRename={w.rename}
+        positions={w.sidebarPositions} onMove={w.move}
         historyError={w.historyError} refreshing={w.refreshing} onRefresh={() => void w.refresh()}
         onCwd={setCwd} onCreate={() => void w.create(project)}
         onResume={(item, term) => { setCwd(null); void w.resume(item, term); }} />

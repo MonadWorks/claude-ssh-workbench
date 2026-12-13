@@ -25,4 +25,6 @@ export interface Directory { path: string; parent: string | null; entries: Entry
 export interface FileContent { path: string; content: string; hash: string; }
 export interface ChangeSet { available: boolean; reason?: string; status?: string; diff?: string; truncated?: boolean; }
 export interface TerminalUsage { used: number; limit: number; }
-export interface Bootstrap { host: string; defaultCwd: string; sessions: Session[]; history: HistoryItem[]; terminalUsage: TerminalUsage; pendingTitles: Record<string, string>; }
+export type SidebarPosition = "recent" | "bottom";
+export type SidebarPositions = Record<string, SidebarPosition>;
+export interface Bootstrap { host: string; defaultCwd: string; sessions: Session[]; history: HistoryItem[]; terminalUsage: TerminalUsage; pendingTitles: Record<string, string>; sidebarPositions: SidebarPositions; }

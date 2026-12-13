@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DEFAULT_CWD, HOST, STATE_DIR } from "./config.ts";
-import type { HistoryItem, Session } from "../shared/types.ts";
+import type { HistoryItem, Session, SidebarPositions } from "../shared/types.ts";
 
 export const changes = new EventEmitter();
 export const sessions = new Map<string, Session>();
@@ -59,21 +59,39 @@ export interface HistoryDelta { sessions: HistoryItem[]; unchanged: string[]; re
 const historyFile = path.join(STATE_DIR, "history.json");
 export let history: HistoryItem[] = [];
 export let pendingTitles: Record<string, string> = {};
+export let sidebarPositions: SidebarPositions = {};
 let bindings: Binding[] = [];
 if (existsSync(historyFile)) {
   const cached = JSON.parse(readFileSync(historyFile, "utf8"));
   if (cached.host === HOST) {
     history = cached.sessions;
     pendingTitles = cached.pendingTitles ?? {};
+    sidebarPositions = cached.sidebarPositions ?? {};
   }
 }
-function saveHistory() {
-  writeFileSync(historyFile + ".tmp", JSON.stringify({ host: HOST, sessions: history, pendingTitles }), { mode: 0o600 });
+function saveHistory(positions = sidebarPositions) {
+  writeFileSync(historyFile + ".tmp", JSON.stringify({ host: HOST, sessions: history, pendingTitles, sidebarPositions: positions }), { mode: 0o600 });
   renameSync(historyFile + ".tmp", historyFile);
 }
-export function renameConversation(id: string, value: unknown) {
+function requireConversation(id: string) {
   if (!history.some((h) => h.id === id) && ![...sessions.values()].some((s) => (s.conversationId || s.id) === id))
     throw new Error("Conversation not found");
+}
+export function setConversationPosition(id: string, position: unknown) {
+  requireConversation(id);
+  if (position !== "bottom" && position !== "recent") throw new Error("Choose a valid sidebar position");
+  if (sidebarPositions[id] === position) return sidebarPositions;
+  const positions = { ...sidebarPositions };
+  // Native UUID keys retain insertion order. Moving a restored row down appends it last.
+  delete positions[id];
+  positions[id] = position;
+  saveHistory(positions);
+  sidebarPositions = positions;
+  changed();
+  return positions;
+}
+export function renameConversation(id: string, value: unknown) {
+  requireConversation(id);
   const title = typeof value === "string" ? value.trim() : "";
   if (!title || title.length > 200 || /[\u0000-\u001f\u007f]/.test(title))
     throw new Error("Enter a name between 1 and 200 characters on one line.");

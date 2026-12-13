@@ -704,11 +704,17 @@ h2::after {
 
 /* Session cards: each carries a blade colored by its terminal state. */
 .session-card { position: relative; }
-.session-card .session-row { padding-right: 40px; }
-.session-card .session-rename {
-  position: absolute; right: 5px; top: 6px; padding: 3px; min-width: 30px;
+.session-card .session-row > span:first-of-type { padding-right: 63px; }
+.session-actions {
+  position: absolute; right: 6px; top: 5px; display: flex; gap: 3px;
+}
+.session-actions button {
+  padding: 2px; min-width: 29px;
   font: 18px/1.4 sans-serif; text-align: center;
 }
+.bottom-sessions { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 8px; }
+.bottom-toggle { width: 100%; text-align: left; }
+.bottom-sessions h3 { margin: 6px 0; color: var(--muted); font: 600 13px/1.4 var(--body); }
 .session-name-form { padding: 8px 0; }
 .session-name-form button { margin: 5px 6px 0 0; }
 .session-name-form p { color: var(--sith); }

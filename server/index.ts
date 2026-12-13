@@ -4,7 +4,7 @@ import path from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
 import { DEFAULT_CWD, HOST, PORT, ROOT } from "./config.ts";
 import { remote } from "./ssh.ts";
-import { changes, createSession, getSession, sessions, history, pendingTitles, renameConversation, syncHistory, syncBindings, type Binding, type HistoryDelta } from "./sessions.ts";
+import { changes, createSession, getSession, sessions, history, pendingTitles, renameConversation, sidebarPositions, setConversationPosition, syncHistory, syncBindings, type Binding, type HistoryDelta } from "./sessions.ts";
 import { attachTerminal, dimensions, shutdown, terminalUsage } from "./terminal.ts";
 import { MAX_BATCH_BYTES, MAX_MANIFEST_BYTES, splitBatch, splitFiles, uploadImages, uploadFiles } from "./uploads.ts";
 
@@ -40,6 +40,7 @@ app.get("/api/bootstrap", (_req, res) =>
     defaultCwd: DEFAULT_CWD,
     history,
     pendingTitles,
+    sidebarPositions,
     sessions: [...sessions.values()],
     terminalUsage: terminalUsage(),
   }),
@@ -67,7 +68,7 @@ function refreshHistory() {
 }
 app.get("/api/history", async (_req, res) => {
   await Promise.all([refreshHistory(), refreshBindings()]);
-  res.json({ sessions: history, terminals: [...sessions.values()] });
+  res.json({ sessions: history, terminals: [...sessions.values()], sidebarPositions });
 });
 app.get("/api/directory", async (req, res) =>
   res.json(
@@ -85,6 +86,8 @@ app.post("/api/sessions", async (req, res) => {
   if (req.body.resumeId) await refreshBindings();
   res.json(createSession(req.body));
 });
+app.patch("/api/conversations/:id/position", (req, res) =>
+  res.json({ sidebarPositions: setConversationPosition(req.params.id, req.body?.position) }));
 app.patch("/api/conversations/:id/title", (req, res) => {
   const title = renameConversation(req.params.id, req.body.title);
   // Send the latest pending names even if a scan had already started.
@@ -145,7 +148,7 @@ server.on("upgrade", (req, socket, head) => {
   } else socket.destroy();
 });
 const snapshot = () =>
-  JSON.stringify({ type: "sessions", sessions: [...sessions.values()], history, pendingTitles, terminalUsage: terminalUsage() });
+  JSON.stringify({ type: "sessions", sessions: [...sessions.values()], history, pendingTitles, sidebarPositions, terminalUsage: terminalUsage() });
 wss.on("connection", (ws) => ws.send(snapshot()));
 changes.on("change", () => {
   const data = snapshot();
