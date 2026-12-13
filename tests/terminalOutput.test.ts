@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import xterm from "@xterm/headless";
 import serialize from "@xterm/addon-serialize";
 import { TerminalOutput } from "../shared/terminalOutput.ts";
+import { cursorInPromptFooter, CursorGuard } from "../shared/terminalCursor.ts";
 
 const { Terminal } = xterm;
 const { SerializeAddon } = serialize;
@@ -14,6 +15,37 @@ const cells = (t: InstanceType<typeof Terminal>) => ({
 });
 const previous = "\x1b[?1049h\x1b[H" + "旧内容".repeat(10) + "ABCDEFGHIJKLMNO\r\n2. 旧的列表内容\r\n";
 const next = "\x1b[1;1H\x1b[2K1. 中文 English\x1b[2;1H\x1b[2K2. 新的列表\x1b[3;1H\x1b[2K❯ draft 中文";
+
+test("detects a cursor on the alternate-screen divider or clipped permission footer", async () => {
+  const term = new Terminal(options);
+  const rows = "\x1b[10;1H❯ draft 中文\x1b[11;1H" + "─".repeat(80) +
+    "\x1b[12;1H  ⏵⏵ bypass permissions on (shift+tab to cycle)";
+  await write(term, rows);
+  assert.equal(cursorInPromptFooter(term), false);
+  await write(term, "\x1b[?1049h" + rows);
+  assert.equal(cursorInPromptFooter(term), true);
+  await write(term, "\x1b[11;3H");
+  assert.equal(cursorInPromptFooter(term), true);
+  await write(term, "\x1b[2K\x1b[12;3H");
+  assert.equal(cursorInPromptFooter(term), true, "ConPTY can overwrite the divider while clipping the cursor");
+  await write(term, "\x1b[10;8H");
+  assert.equal(cursorInPromptFooter(term), false);
+  term.dispose();
+});
+
+test("only settled misplaced cursors trigger repair and subsequent incidents can recover", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let outside = true, calls = 0;
+  const guard = new CursorGuard(() => outside, () => { calls++; });
+  const settle = () => { guard.parsed(); t.mock.timers.tick(350); };
+  guard.parsed(); t.mock.timers.tick(100); outside = false; settle();
+  assert.equal(calls, 0);
+  outside = true; settle(); settle();
+  assert.equal(calls, 1);
+  outside = false; settle(); outside = true; settle();
+  assert.equal(calls, 2);
+  guard.dispose();
+});
 
 test("queued output is parsed at its original width before a resize", async () => {
   const reference = new Terminal(options), broken = new Terminal(options), fixed = new Terminal(options);

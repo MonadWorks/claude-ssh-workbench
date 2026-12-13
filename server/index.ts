@@ -52,7 +52,7 @@ let historyRequest: Promise<void> | undefined;
 let bindingRequest: Promise<void> | undefined;
 let bindingsUpdated = 0;
 function refreshBindings() {
-  if (Date.now() - bindingsUpdated < 3000) return;
+  if (Date.now() - bindingsUpdated < 3000) return Promise.resolve();
   return bindingRequest ??= remote<{ bindings: Binding[] }>({ op: "bindings" }, 15000)
     .then(({ bindings }) => { syncBindings(bindings); bindingsUpdated = Date.now(); })
     .finally(() => { bindingRequest = undefined; });
@@ -67,7 +67,10 @@ function refreshHistory() {
   return historyRequest;
 }
 app.get("/api/history", async (_req, res) => {
-  await Promise.all([refreshHistory(), refreshBindings()]);
+  // Process discovery has a separate SSH connection and can time out even
+  // after a successful transcript scan. Resume still validates the binding.
+  void refreshBindings().catch(() => {});
+  await refreshHistory();
   res.json({ sessions: history, terminals: [...sessions.values()], sidebarPositions });
 });
 app.get("/api/directory", async (req, res) =>

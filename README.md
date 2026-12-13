@@ -19,7 +19,7 @@ A minimal browser workbench for **the real Claude Code terminal on a remote Wind
 - Renders text in fixed cells to keep CJK punctuation inside the terminal width, with a DOM fallback when WebGL is unavailable. Drag to select locally even when Claude enables mouse tracking; use **⌘C** on macOS, **Ctrl+Shift+C** on Windows/Linux, or **Copy** to copy to this computer’s clipboard. Single clicks and wheel scrolling still reach Claude.
 - Supports terminal keyboard input, Chinese IME, paste and viewport resize. Use Claude's `/model`, `/effort`, `/add-dir`, `/exit`, Escape and other native controls directly.
 - Automatically requests a native full repaint at most once every 120 ms while mouse-wheel input is arriving. This works around stale cells left by incremental scrolling in Windows attached sessions, including long trackpad gestures, while preserving the current task, scroll position and input draft.
-- Keeps terminal output and size changes in order across reconnects and multiple browser viewers. If the remote terminal leaves stale text, **Redraw** (or **Ctrl+L** inside Claude) requests a fresh frame without restarting the task or clearing the prompt.
+- If the cursor settles on the prompt divider or permission footer, the workbench resizes the remote terminal and restores its dimensions so Claude lays out the draft again. **Redraw** also resyncs the browser screen. Both keep the worker and input draft alive.
 - Browses remote files, previews UTF-8 text up to 2 MB, inserts a file path into terminal input without submitting it, and shows Git changes when Git is installed remotely.
 
 ## Requirements

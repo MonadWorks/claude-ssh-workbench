@@ -21,7 +21,16 @@ async function until(check: () => boolean | Promise<boolean>) {
 test("connection meter counts distinct viewed SSH terminals and reclaims their slots", { timeout: 30000 }, async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), "workbench-connections-"));
   // Never contact the configured host. The PTY and both WebSocket endpoints are real.
-  await writeFile(path.join(dir, "ssh"), '#!/bin/sh\necho "viewer-pid=$$"\nexec cat\n', { mode: 0o755 });
+  await writeFile(path.join(dir, "ssh"), [
+    "#!/bin/sh",
+    'if [ "$1" = "-T" ]; then',
+    '  payload=$(cat)',
+    '  [ -n "$payload" ] || exit 1', // Fail process discovery while transcripts are available.
+    '  [ ! -f "$WORKBENCH_STATE_DIR/history-offline" ] || exit 1',
+    '  echo \'{"sessions":[],"unchanged":[]}\'',
+    '  exit 0',
+    'fi', 'echo "viewer-pid=$$"', 'exec cat',
+  ].join("\n"), { mode: 0o755 });
   const listener = createServer().listen(0, "127.0.0.1");
   await once(listener, "listening");
   const address = listener.address();
@@ -46,6 +55,11 @@ test("connection meter counts distinct viewed SSH terminals and reclaims their s
   });
   const state = async (): Promise<Bootstrap> => (await fetch(base + "/api/bootstrap")).json();
   await until(() => state().then(() => true, () => false));
+  const validHistory = await fetch(base + "/api/history");
+  assert.equal(validHistory.status, 200, "an unavailable process list must not invalidate history");
+  assert.deepEqual((await validHistory.json()).sessions, []);
+  await writeFile(path.join(dir, "history-offline"), "");
+  assert.equal((await fetch(base + "/api/history")).ok, false, "a real history failure is reported");
   function connect(route: string) {
     const ws = new WebSocket(base.replace("http:", "ws:") + route, { origin: base });
     sockets.push(ws);
@@ -85,6 +99,14 @@ test("connection meter counts distinct viewed SSH terminals and reclaims their s
     await count(1);
   }
   const same = await attach(ids.at(-1)!);
+  const sizes: number[] = [];
+  same.on("message", raw => {
+    const frame = JSON.parse(raw.toString());
+    if (frame.type === "resize") sizes.push(frame.cols);
+  });
+  same.send(JSON.stringify({ type: "repair", cols: 80, rows: 24 }));
+  await until(() => sizes.length === 2);
+  assert.deepEqual(sizes, [79, 80]);
   await count(1);
   current.terminate();
   await until(() => current.readyState === WebSocket.CLOSED);

@@ -76,6 +76,12 @@ export function useWorkbench() {
     return task;
   }, []);
 
+  useEffect(() => {
+    if (!historyError) return;
+    const retry = setTimeout(() => { if (!document.hidden) void refresh(); }, 5000);
+    return () => clearTimeout(retry);
+  }, [historyError, refresh]);
+
   const restore = useCallback(() => {
     if (restoring.current) return restoring.current;
     const version = intent.current;

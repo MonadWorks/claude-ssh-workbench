@@ -55,7 +55,7 @@ test("switching between open terminals preserves the screen, draft and SSH proce
   browser = await chromium.launch({ channel: "chrome" });
   const page = await browser.newPage({ reducedMotion: "reduce" });
   page.setDefaultTimeout(5000);
-  const sockets = [], echoes = [], errors = [];
+  const sockets = [], echoes = [], errors = [], repairFrames = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("websocket", (ws) => {
     const url = new URL(ws.url());
@@ -64,6 +64,7 @@ test("switching between open terminals preserves the screen, draft and SSH proce
     ws.on("framereceived", ({ payload }) => {
       const frame = JSON.parse(payload);
       if (frame.type === "data") echoes.push([url.searchParams.get("id"), frame.data]);
+      if (frame.type === "resize") repairFrames.push(frame.cols);
     });
   });
   await page.goto(base);
@@ -75,6 +76,11 @@ test("switching between open terminals preserves the screen, draft and SSH proce
   await active.locator(".crawl").waitFor({ state: "detached" });
   const textarea = await active.locator("textarea").elementHandle();
   await page.keyboard.insertText("draft-A");
+  repairFrames.length = 0;
+  await page.getByRole("button", { name: "Redraw", exact: true }).click();
+  const roundTrip = () => repairFrames.some((cols, i) => repairFrames.slice(i + 1).includes(cols + 1));
+  for (let i = 0; i < 100 && !roundTrip(); i++) await delay(30);
+  assert.ok(roundTrip(), "Redraw must send distinct PTY sizes and restore the requested width");
   const slider = active.locator(".scrollbar.vertical .slider");
   const scrollPosition = () => slider.evaluate((el) => parseInt(el.style.top));
   const bottom = await scrollPosition();

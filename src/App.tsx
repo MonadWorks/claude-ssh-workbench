@@ -155,7 +155,7 @@ export default function App() {
             <button disabled={!s} onMouseDown={(e) => e.preventDefault()} onClick={() => terminal.current?.copy()}
               title="Drag to select terminal text, then copy to this computer">Copy</button>
             <button disabled={!s || s.status !== "idle"} onClick={() => terminal.current?.redraw()}
-              title="Redraw the terminal (Ctrl+L). The remote task keeps running.">Redraw</button>
+              title="Resync the screen and remote terminal size while keeping the current draft">Redraw</button>
             <button className="uplink-btn" aria-expanded={dock} data-busy={uplink.job?.status === "sending" || undefined}
               title="Send files to the remote host (or paste / drop them)" onClick={() => setDock((open) => !open)}>
               <UplinkIcon />Uplink

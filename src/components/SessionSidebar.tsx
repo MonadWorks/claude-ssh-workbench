@@ -126,7 +126,7 @@ export function SessionSidebar(p: Props) {
           Conversations<span className="count">{recent.length}</span>
         </h2>
         {p.historyError ? <div className="history-notice" role="status">
-          <p>Couldn’t refresh remote history. This list may be out of date. You can keep using a connected terminal.</p>
+          <p>Remote history refresh failed. Retrying automatically.</p>
           <button onClick={p.onRefresh} disabled={p.refreshing}>
             {p.refreshing ? "Refreshing…" : "Retry history"}
           </button>

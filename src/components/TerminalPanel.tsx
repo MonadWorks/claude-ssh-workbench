@@ -8,6 +8,7 @@ import { clearCommittedInput } from "../terminalInput";
 import { Crawl } from "./Holo";
 import { emit } from "../motion";
 import { TerminalOutput } from "../../shared/terminalOutput";
+import { CursorGuard, cursorInPromptFooter } from "../../shared/terminalCursor";
 import { ScrollRepaint } from "../terminalScroll";
 
 const THEME = {
@@ -109,7 +110,7 @@ export const TerminalPanel = forwardRef<TerminalHandle, Props>(
         if (visible.current && !disposed && writable.current) send({ type: "input", data: "\x0c" });
       });
       const selection = localTerminalSelection(term, () => scrollRepaint.cancel());
-      const size = (force = false) => {
+      const size = (force = false, type: "resize" | "repair" = "resize") => {
         if (!visible.current || disposed || !writable.current || !host.current?.clientWidth || !host.current?.clientHeight) return;
         const proposed = fit.proposeDimensions();
         if (!proposed) return;
@@ -118,8 +119,11 @@ export const TerminalPanel = forwardRef<TerminalHandle, Props>(
         if (!force && key === requestedSize) return;
         requestedSize = key;
         // Do not resize optimistically: buffered output still uses the old grid.
-        send({ type: "resize", cols, rows });
+        send({ type, cols, rows });
       };
+      const cursorGuard = new CursorGuard(() => visible.current && writable.current && cursorInPromptFooter(term),
+        () => size(true, "repair"));
+      const parsed = term.onWriteParsed(() => cursorGuard.parsed());
       const observer = new ResizeObserver(() => {
         clearTimeout(resizeTimer);
         resizeTimer = setTimeout(size, 120);
@@ -129,9 +133,7 @@ export const TerminalPanel = forwardRef<TerminalHandle, Props>(
       term.textarea?.addEventListener("focus", focus);
       redraw.current = () => {
         if (!writable.current) return;
-        size(true);
-        // Claude's native redraw preserves the task and prompt; no restart/resume.
-        send({ type: "input", data: "\x0c" });
+        size(true, "repair");
         term.focus();
       };
       const input = term.onData((data) => {
@@ -214,6 +216,8 @@ export const TerminalPanel = forwardRef<TerminalHandle, Props>(
         redraw.current = () => {};
         scrollRepaint.cancel();
         clearTimeout(copyTimer.current);
+        cursorGuard.dispose();
+        parsed.dispose();
         selection.dispose();
         output.dispose();
         input.dispose();

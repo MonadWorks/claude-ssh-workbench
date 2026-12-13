@@ -9,6 +9,7 @@ import { terminalSshArgs } from "./ssh.ts";
 import { changed, getSession } from "./sessions.ts";
 import type { Session } from "../shared/types.ts";
 import { TerminalOutput } from "../shared/terminalOutput.ts";
+import { CursorGuard, cursorInPromptFooter } from "../shared/terminalCursor.ts";
 
 type Runtime = {
   process: pty.IPty;
@@ -17,6 +18,7 @@ type Runtime = {
   output: TerminalOutput;
   viewers: Set<WebSocket>;
   clients: Set<WebSocket>;
+  repair?: { cols: number; rows: number; timer: ReturnType<typeof setTimeout> };
   ended: boolean;
 };
 const runtimes = new Map<string, Runtime>();
@@ -34,6 +36,37 @@ function send(ws: WebSocket, data: unknown) {
   if (ws.readyState !== WebSocket.OPEN) return;
   if (ws.bufferedAmount > 2 * 1024 * 1024) { ws.close(1013, "Reconnect to restore terminal"); return; }
   ws.send(JSON.stringify(data));
+}
+type Grid = { cols: number; rows: number };
+function resize(runtime: Runtime, size: Grid) {
+  const changed = runtime.screen.cols !== size.cols || runtime.screen.rows !== size.rows;
+  runtime.screen.resize(size.cols, size.rows);
+  for (const client of runtime.clients) send(client, { type: "resize", ...size });
+  if (changed) runtime.process.resize(size.cols, size.rows);
+}
+function snapshot(ws: WebSocket, runtime: Runtime) {
+  send(ws, { type: "snapshot", cols: runtime.screen.cols, rows: runtime.screen.rows,
+    data: runtime.serializer.serialize() });
+}
+function cancelRepair(runtime: Runtime) {
+  clearTimeout(runtime.repair?.timer);
+  runtime.repair = undefined;
+}
+function repairViewport(runtime: Runtime, size: Grid, ws?: WebSocket) {
+  if (runtime.repair) return;
+  if (ws) snapshot(ws, runtime);
+  // ConPTY can retain a stale grid even when the viewer and local SSH PTY
+  // agree. Give the remote attachment two distinct window-change events.
+  const target = { ...size, timer: setTimeout(() => runtime.output.after(() => {
+    if (runtime.ended || runtime.repair !== target) return;
+    runtime.repair = undefined;
+    resize(runtime, size);
+  }), 800) };
+  runtime.repair = target;
+  // Pick a width different from both the local PTY and the requested width.
+  const temporaryCols = [size.cols - 1, size.cols + 1, size.cols - 2, size.cols + 2]
+    .find(cols => cols >= 20 && cols <= 400 && cols !== runtime.screen.cols)!;
+  resize(runtime, { cols: temporaryCols, rows: size.rows });
 }
 function start(s: Session, cols: number, rows: number): Runtime {
   const existing = runtimes.get(s.id);
@@ -55,6 +88,11 @@ function start(s: Session, cols: number, rows: number): Runtime {
   const output = new TerminalOutput(screen);
   const runtime: Runtime = { process, screen, serializer, output, viewers: new Set(), clients: new Set(), ended: false };
   runtimes.set(s.id, runtime);
+  const cursorGuard = new CursorGuard(() => !runtime.ended && cursorInPromptFooter(screen), () => {
+    output.after(() => {
+      if (!runtime.ended) repairViewport(runtime, { cols: screen.cols, rows: screen.rows });
+    });
+  });
   // Answer cursor/device queries once for all viewers.
   screen.onData((data) => { if (!runtime.ended) process.write(data); });
   let queued = 0;
@@ -65,12 +103,15 @@ function start(s: Session, cols: number, rows: number): Runtime {
     if (queued > 1024 * 1024) process.pause();
     output.write(data, () => {
       for (const ws of runtime.clients) send(ws, { type: "data", data });
+      cursorGuard.parsed();
       queued -= data.length;
       if (!runtime.ended && queued < 128 * 1024) process.resume();
     });
   });
   process.onExit(({ exitCode }) => {
     runtime.ended = true;
+    cursorGuard.dispose();
+    cancelRepair(runtime);
     const error = exitCode === 0 ? undefined : `The remote terminal exited (${exitCode}). Check the terminal output, then retry.`;
     if (runtimes.get(s.id) === runtime) {
       runtimes.delete(s.id);
@@ -111,6 +152,7 @@ export function attachTerminal(ws: WebSocket, id: string, cols: number, rows: nu
     if (runtime.viewers.size || runtime.ended || runtimes.get(id) !== runtime) return;
     runtimes.delete(id);
     runtime.ended = true;
+    cancelRepair(runtime);
     s.status = "stopped";
     s.error = undefined;
     changed();
@@ -123,16 +165,14 @@ export function attachTerminal(ws: WebSocket, id: string, cols: number, rows: nu
       const message = JSON.parse(raw.toString());
       if (message.type === "input" && typeof message.data === "string" && message.data.length <= 32768) {
         runtime.process.write(message.data);
-      } else if (message.type === "resize") {
+      } else if (message.type === "resize" || message.type === "repair") {
         const size = dimensions(message.cols, message.rows);
         runtime.output.after(() => {
           if (runtime.ended) return;
-          const resized = runtime.screen.cols !== size.cols || runtime.screen.rows !== size.rows;
-          runtime.screen.resize(size.cols, size.rows);
-          // Every viewer consumes the same VT stream at the same grid size.
-          // Announce the change between output chunks, before asking SSH to resize.
-          for (const client of runtime.clients) send(client, { type: "resize", ...size });
-          if (resized) runtime.process.resize(size.cols, size.rows);
+          if (message.type === "repair") return repairViewport(runtime, size, ws);
+          if (runtime.repair?.cols === size.cols && runtime.repair.rows === size.rows) return;
+          cancelRepair(runtime);
+          resize(runtime, size);
         });
       } else throw new Error("Invalid terminal message");
     } catch { ws.close(1008, "Invalid terminal message"); }
@@ -141,8 +181,7 @@ export function attachTerminal(ws: WebSocket, id: string, cols: number, rows: nu
   // across refresh/switch, without replaying an unbounded log of control bytes.
   runtime.output.after(() => {
     if (runtime.ended || ws.readyState !== WebSocket.OPEN) return;
-    send(ws, { type: "snapshot", cols: runtime.screen.cols, rows: runtime.screen.rows,
-      data: runtime.serializer.serialize() });
+    snapshot(ws, runtime);
     runtime.clients.add(ws);
   });
 }
