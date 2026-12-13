@@ -9,12 +9,13 @@ import { terminalSshArgs } from "./ssh.ts";
 import { changed, getSession } from "./sessions.ts";
 import type { Session } from "../shared/types.ts";
 import { TerminalOutput } from "../shared/terminalOutput.ts";
-import { CursorGuard, cursorInPromptFooter } from "../shared/terminalCursor.ts";
+import { CursorGuard, cursorInPromptFooter, snapshotCursor, trackCursorVisibility } from "../shared/terminalCursor.ts";
 
 type Runtime = {
   process: pty.IPty;
   screen: InstanceType<typeof Terminal>;
   serializer: InstanceType<typeof SerializeAddon>;
+  cursorVisible: () => boolean;
   output: TerminalOutput;
   viewers: Set<WebSocket>;
   clients: Set<WebSocket>;
@@ -46,7 +47,7 @@ function resize(runtime: Runtime, size: Grid) {
 }
 function snapshot(ws: WebSocket, runtime: Runtime) {
   send(ws, { type: "snapshot", cols: runtime.screen.cols, rows: runtime.screen.rows,
-    data: runtime.serializer.serialize() });
+    data: runtime.serializer.serialize() + snapshotCursor(runtime.screen, runtime.cursorVisible()) });
 }
 function cancelRepair(runtime: Runtime) {
   clearTimeout(runtime.repair?.timer);
@@ -86,9 +87,10 @@ function start(s: Session, cols: number, rows: number): Runtime {
     });
   } catch (e) { screen.dispose(); throw e; }
   const output = new TerminalOutput(screen);
-  const runtime: Runtime = { process, screen, serializer, output, viewers: new Set(), clients: new Set(), ended: false };
+  const cursorVisible = trackCursorVisibility(screen);
+  const runtime: Runtime = { process, screen, serializer, cursorVisible, output, viewers: new Set(), clients: new Set(), ended: false };
   runtimes.set(s.id, runtime);
-  const cursorGuard = new CursorGuard(() => !runtime.ended && cursorInPromptFooter(screen), () => {
+  const cursorGuard = new CursorGuard(() => !runtime.ended && cursorVisible() && cursorInPromptFooter(screen), () => {
     output.after(() => {
       if (!runtime.ended) repairViewport(runtime, { cols: screen.cols, rows: screen.rows });
     });

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import xterm from "@xterm/headless";
 import serialize from "@xterm/addon-serialize";
 import { TerminalOutput } from "../shared/terminalOutput.ts";
-import { cursorInPromptFooter, CursorGuard } from "../shared/terminalCursor.ts";
+import { cursorInPromptFooter, CursorGuard, snapshotCursor, trackCursorVisibility } from "../shared/terminalCursor.ts";
 
 const { Terminal } = xterm;
 const { SerializeAddon } = serialize;
@@ -31,6 +31,19 @@ test("detects a cursor on the alternate-screen divider or clipped permission foo
   await write(term, "\x1b[10;8H");
   assert.equal(cursorInPromptFooter(term), false);
   term.dispose();
+});
+
+test("joining during a repaint restores the exact position and visibility of the remote cursor", async () => {
+  const source = new Terminal(options), viewer = new Terminal(options);
+  const serializer = new SerializeAddon(); source.loadAddon(serializer);
+  const sourceVisible = trackCursorVisibility(source), viewerVisible = trackCursorVisibility(viewer);
+  await write(source, "\x1b[?1049h\x1b[?25l\x1b[11;4H中文\x1b[12;3H");
+  await write(viewer, serializer.serialize() + snapshotCursor(source, sourceVisible()));
+  assert.deepEqual(cells(viewer), cells(source));
+  assert.equal(viewerVisible(), false);
+  await write(viewer, "\x1b[10;7H\x1b[?25h");
+  assert.equal(viewerVisible(), true);
+  source.dispose(); viewer.dispose();
 });
 
 test("only settled misplaced cursors trigger repair and subsequent incidents can recover", t => {

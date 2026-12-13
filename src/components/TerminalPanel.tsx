@@ -8,7 +8,7 @@ import { clearCommittedInput } from "../terminalInput";
 import { Crawl } from "./Holo";
 import { emit } from "../motion";
 import { TerminalOutput } from "../../shared/terminalOutput";
-import { CursorGuard, cursorInPromptFooter } from "../../shared/terminalCursor";
+import { CursorGuard, cursorInPromptFooter, trackCursorVisibility } from "../../shared/terminalCursor";
 import { ScrollRepaint } from "../terminalScroll";
 
 const THEME = {
@@ -121,7 +121,8 @@ export const TerminalPanel = forwardRef<TerminalHandle, Props>(
         // Do not resize optimistically: buffered output still uses the old grid.
         send({ type, cols, rows });
       };
-      const cursorGuard = new CursorGuard(() => visible.current && writable.current && cursorInPromptFooter(term),
+      const cursorVisible = trackCursorVisibility(term);
+      const cursorGuard = new CursorGuard(() => visible.current && writable.current && cursorVisible() && cursorInPromptFooter(term),
         () => size(true, "repair"));
       const parsed = term.onWriteParsed(() => cursorGuard.parsed());
       const observer = new ResizeObserver(() => {
