@@ -4,10 +4,10 @@ import path from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
 import { DEFAULT_CWD, HOST, PORT, ROOT } from "./config.ts";
 import { remote } from "./ssh.ts";
-import { changes, createSession, getSession, sessions, syncHistory } from "./sessions.ts";
+import { changes, createSession, getSession, sessions, history, syncHistory, type HistoryDelta } from "./sessions.ts";
 import { attachTerminal, dimensions, shutdown } from "./terminal.ts";
 import { MAX_BATCH_BYTES, MAX_MANIFEST_BYTES, splitBatch, splitFiles, uploadImages, uploadFiles } from "./uploads.ts";
-import type { HistoryItem } from "../shared/types.ts";
+
 
 const app = express(),
   server = createServer(app);
@@ -38,16 +38,27 @@ app.get("/api/bootstrap", (_req, res) =>
   res.json({
     host: HOST,
     defaultCwd: DEFAULT_CWD,
+    history,
     sessions: [...sessions.values()],
   }),
 );
 app.get("/api/status", async (_req, res) =>
   res.json(await remote({ op: "status" })),
 );
+let historyRequest: Promise<void> | undefined;
+let lastHistorySync = 0;
+function refreshHistory() {
+  if (!historyRequest) {
+    const known = Object.fromEntries(history.map((h) => [h.id, h.size + "|" + h.updatedAt]));
+    historyRequest = remote<HistoryDelta>({ op: "sessions", known }, 90000)
+      .then((delta) => { syncHistory(delta); lastHistorySync = Date.now(); })
+      .finally(() => { historyRequest = undefined; });
+  }
+  return historyRequest;
+}
 app.get("/api/history", async (_req, res) => {
-  const data = await remote<{ sessions: HistoryItem[] }>({ op: "sessions" });
-  syncHistory(data.sessions);
-  res.json(data);
+  await refreshHistory();
+  res.json({ sessions: history, terminals: [...sessions.values()] });
 });
 app.get("/api/directory", async (req, res) =>
   res.json(
@@ -60,7 +71,11 @@ app.get("/api/file", async (req, res) =>
 app.get("/api/changes", async (req, res) =>
   res.json(await remote({ op: "changes", path: req.query.path })),
 );
-app.post("/api/sessions", (req, res) => res.json(createSession(req.body)));
+app.post("/api/sessions", async (req, res) => {
+  // A worker may have changed conversations since the last visible refresh.
+  if (req.body.resumeId && (historyRequest || Date.now() - lastHistorySync > 3000)) await refreshHistory();
+  res.json(createSession(req.body));
+});
 app.post("/api/files", express.raw({ type: "application/octet-stream", limit: MAX_BATCH_BYTES + MAX_MANIFEST_BYTES + 4 }), async (req, res) => {
   const files = splitFiles(Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0));
   res.type("application/x-ndjson");

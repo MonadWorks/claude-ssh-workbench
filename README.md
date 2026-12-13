@@ -8,7 +8,7 @@ A minimal browser workbench for **the real Claude Code terminal on a remote Wind
 
 - Opens interactive Claude Code over SSH using the remote machine's existing login.
 - **Starts every new or resumed process with `--dangerously-skip-permissions`.** This intentionally allows Claude to run tools without approval. Use only with a remote account and workspace you are authorized to control. Claude may ask you to accept its native first-use bypass dialog once.
-- Restores the last selected session when the page opens. New sessions and imported history connect automatically.
+- Lists remote conversations by Claude title or prompt, with a recent message, project and date. Search across projects. Reopening the page restores the previous selection, and a fresh browser starts at the conversation chooser.
 - Hosts each terminal under Claude Code's **remote background supervisor**. Closing the browser, stopping the local backend, or losing SSH leaves the remote worker running. Reconnecting attaches to the same terminal.
 - Restores terminal colors, cursor, alternate screen, scrollback and unsent input when reattaching to a live process.
 - Checks for the actual remote transcript before deciding between `--session-id` and `--resume`. Saved sessions remain on the remote computer.
@@ -96,7 +96,7 @@ swiftc scripts/macos-image-uploader/Transfer.swift tests/image-uploader.swift -o
 - New terminals are started using `claude --bg --exec` and viewed using `claude attach`. The remote supervisor owns the PTY and Claude process; SSH owns only the viewer. Live reconnects preserve running work and unsent terminal input. This does not survive a remote reboot or shutdown, remote network loss, an explicit stop, a process crash, or exhausted usage limits. A task can still pause for input.
 - A per-session remote file lock and a stable background-job name prevent duplicate workers when two tabs connect or a connection fails during startup. Completed workers resume from their saved Claude transcript on the next connection.
 - **Existing foreground sessions are not moved automatically.** Run `/bg` in the original live Claude session before leaving it. The workbench refuses to duplicate a known foreground conversation; after backgrounding, reopening that conversation attaches to its native background session. Already-disconnected foreground processes cannot safely be adopted by changing this launcher.
-- Native commands such as `/clear`, `/fork` or `/resume` can change Claude's session identity inside a terminal. The sidebar tracks the ID used to launch it; refresh the history list to open another native session as its own entry.
+- Native commands such as `/clear`, `/fork` or `/resume` can change Claude's session identity inside a terminal. While a workbench terminal is running, the sidebar follows the native conversation reported by its Claude process. History refreshes while the page is visible and when you return to the tab.
 - Status in the sidebar describes the terminal connection, not whether Claude is currently thinking. Read the native terminal for task status and prompts.
 - File and Git panels show the entire remote workspace. They do not provide per-session rollback.
 - Terminal scrollback is limited to 2,000 lines. Claude's complete transcripts remain remote. The history list includes the 100 most recently modified transcript files.
@@ -147,7 +147,8 @@ npm run check  # TypeScript/build + offline tests; no remote account required
 | `server/ssh.ts` | Encoded PowerShell commands and bypass-by-default CLI launch |
 | `server/persistent-terminal.ps1` | Remote background-worker discovery, launch locking and attachment |
 | `scripts/remote-claude.py` | Desktop-terminal entry into the remote persistent agent view |
-| `server/remote.ps1` | Remote read-only file/history/Git queries |
+| `server/history.ps1`, `server/transcript.cs` | Remote conversation metadata and running terminal identities |
+| `server/remote.ps1` | Remote file and Git queries |
 | `server/index.ts` | Local HTTP/WebSocket server and access checks |
 | `server/uploads.ts` | File batch validation, SFTP upload and SHA-256 verification |
 

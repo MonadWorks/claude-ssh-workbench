@@ -9,7 +9,7 @@ $env:Path="$env:USERPROFILE\.local\bin;"+[Environment]::GetEnvironmentVariable('
 $env:TERM='xterm-256color'
 $env:COLORTERM='truecolor'
 $claude=Join-Path $env:USERPROFILE '.local\bin\claude.exe'
-$jobName='workbench-'+$sessionId
+$jobName='workbench-'+$terminalId
 $lock=$null
 try {
     if($sessionId -notmatch '^[0-9a-fA-F-]{36}$') { throw 'Invalid session ID' }
@@ -31,8 +31,8 @@ try {
     if($LASTEXITCODE -ne 0) { throw 'Claude Code background sessions are unavailable. Update Claude Code to 2.1.308 or later.' }
     $jobs=($raw -join "`n") | ConvertFrom-Json
     $live=@($jobs | Where-Object {
-        $_.kind -eq 'background' -and ($_.sessionId -eq $sessionId -or
-        ($_.name -eq $jobName -and $_.state -notin @('done','completed','failed','stopped')))
+        $_.kind -eq 'background' -and $_.state -notin @('done','completed','failed','stopped') -and
+        ($_.name -eq $jobName -or ($_.sessionId -eq $sessionId -and $_.name -notlike 'workbench-*'))
     } | Sort-Object startedAt -Descending)
     if($live.Count -gt 0) {
         $jobId=$live[0].id

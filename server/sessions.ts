@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { DEFAULT_CWD, STATE_DIR } from "./config.ts";
+import { DEFAULT_CWD, HOST, STATE_DIR } from "./config.ts";
 import type { HistoryItem, Session } from "../shared/types.ts";
 
 export const changes = new EventEmitter();
@@ -12,7 +12,7 @@ mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
 if (existsSync(file)) {
   for (const s of JSON.parse(readFileSync(file, "utf8"))) {
     sessions.set(s.id, { id: s.id, title: s.title, cwd: s.cwd,
-      persisted: Boolean(s.persisted), updatedAt: s.updatedAt, status: "stopped" });
+      conversationId: s.conversationId, preview: s.preview, persisted: Boolean(s.persisted), updatedAt: s.updatedAt, status: "stopped" });
   }
 }
 function save() {
@@ -34,27 +34,52 @@ export function getSession(id: string): Session {
   return s;
 }
 export function createSession(input: { resumeId?: string; cwd?: string; title?: string }): Session {
-  const id = input.resumeId || randomUUID();
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
+  const nativeId = input.resumeId || randomUUID();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(nativeId))
     throw new Error("Invalid session ID");
-  if (sessions.has(id)) return getSession(id);
+  const binding = bindings.find((b) => b.id === nativeId);
+  const existing = binding ? sessions.get(binding.terminalId)
+    : [...sessions.values()].find((s) => (s.conversationId || s.id) === nativeId);
+  if (existing) return existing;
+  const nameInUse = sessions.has(nativeId) || bindings.some((b) => b.terminalId === nativeId);
+  const id = binding?.terminalId || (nameInUse ? randomUUID() : nativeId);
+  const item = history.find((h) => h.id === nativeId);
   if (sessions.size >= 200) throw new Error("The workbench keeps at most 200 session entries");
-  const cwd = input.cwd || DEFAULT_CWD;
+  const cwd = item?.cwd || binding?.cwd || input.cwd || DEFAULT_CWD;
   if (typeof cwd !== "string" || !/^[A-Za-z]:[\\/]/.test(cwd) || /[\0\r\n]/.test(cwd))
     throw new Error("Enter a full local Windows path");
-  const s: Session = { id, cwd, title: String(input.title || "New session").slice(0, 100),
-    persisted: Boolean(input.resumeId), status: "stopped", updatedAt: new Date().toISOString() };
+  const s: Session = { id, cwd, conversationId: nativeId, preview: item?.preview, title: String(item?.title || input.title || "New session").slice(0, 200),
+    persisted: Boolean(input.resumeId), status: "stopped", updatedAt: item?.updatedAt || new Date().toISOString() };
   sessions.set(id, s);
   changed(true);
   return s;
 }
-export function syncHistory(items: HistoryItem[]) {
-  for (const item of items) {
-    const s = sessions.get(item.id);
-    if (!s) continue;
-    s.persisted = true;
-    s.title = item.title;
-    s.updatedAt = item.updatedAt;
+export interface Binding { terminalId: string; id: string; cwd: string }
+export interface HistoryDelta { sessions: HistoryItem[]; unchanged: string[]; bindings: Binding[] }
+const historyFile = path.join(STATE_DIR, "history.json");
+export let history: HistoryItem[] = [];
+let bindings: Binding[] = [];
+if (existsSync(historyFile)) {
+  const cached = JSON.parse(readFileSync(historyFile, "utf8"));
+  if (cached.host === HOST) history = cached.sessions;
+}
+export function syncHistory(delta: HistoryDelta) {
+  const unchanged = new Set(delta.unchanged);
+  history = [...history.filter((item) => unchanged.has(item.id)), ...delta.sessions]
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  writeFileSync(historyFile + ".tmp", JSON.stringify({ host: HOST, sessions: history }), { mode: 0o600 });
+  renameSync(historyFile + ".tmp", historyFile);
+  bindings = delta.bindings;
+  const native = new Map(history.map((item) => [item.id, item]));
+  for (const s of sessions.values()) {
+    const binding = bindings.find((b) => b.terminalId === s.id);
+    if (binding && binding.id !== (s.conversationId || s.id)) {
+      Object.assign(s, { conversationId: binding.id, title: "New session", preview: undefined,
+        cwd: binding.cwd, persisted: true });
+    }
+    const item = native.get(s.conversationId || s.id);
+    if (item) Object.assign(s, { title: item.title, preview: item.preview,
+      cwd: item.cwd, updatedAt: item.updatedAt, persisted: true });
   }
   changed(true);
 }

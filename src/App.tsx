@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { displayTitle } from "./sessionSelection";
 import { useWorkbench } from "./useWorkbench";
 import { SessionSidebar, STATUS_LABELS } from "./components/SessionSidebar";
 import { TerminalPanel, type TerminalHandle } from "./components/TerminalPanel";
@@ -112,17 +113,16 @@ export default function App() {
       <button onClick={() => w.setError("")}>Dismiss</button>
     </div> : null}
     <main className="workspace" ref={workspace}>
-      <SessionSidebar sessions={w.sessions} history={w.history} selected={w.selected} cwd={project}
+      <SessionSidebar opening={w.opening} sessions={w.sessions} history={w.history} selected={w.selected} cwd={project}
         historyError={w.historyError} refreshing={w.refreshing} onRefresh={() => void w.refresh()}
         onCwd={setCwd} onCreate={() => void w.create(project)}
-        onOpen={(id) => { setCwd(null); w.open(id); }}
         onResume={(item) => { setCwd(null); void w.resume(item); }} />
       <div className="viewport">
         <i className="energy" ref={energy} aria-hidden="true" />
         <div className="viewport-inner">
           <div className="viewport-bar" data-status={s?.status}>
             <i className="blade" aria-hidden="true" />
-            <span className="vb-title">{s ? <Decode text={s.title} /> : "NO SIGNAL"}</span>
+            <span className="vb-title">{s ? <Decode text={displayTitle(s)} /> : "NO SIGNAL"}</span>
             {s ? <span className="vb-status">{STATUS_LABELS[s.status]}</span> : null}
             <span className="vb-path" title={s?.cwd}>{s?.cwd}</span>
             <button disabled={!s} onMouseDown={(e) => e.preventDefault()} onClick={() => terminal.current?.copy()}
@@ -145,8 +145,8 @@ export default function App() {
           <div className="session-area">
             {s ? <TerminalPanel key={`${s.id}:${w.revision}`} ref={terminal} sessionId={s.id} />
               : <div className="empty-state">
-                <Crawl status={w.loading ? "Restoring terminal…" : "The workbench is not connected."}>
-                  {!w.loading ? <button className="ignite" onClick={() => void w.restore()}><span>Retry</span></button> : null}
+                <Crawl status={w.loading ? "Restoring terminal…" : w.config ? "Choose a conversation or start a new session." : "The workbench is not connected."}>
+                  {!w.loading && !w.config ? <button className="ignite" onClick={() => void w.restore()}><span>Retry</span></button> : null}
                 </Crawl>
               </div>}
           </div>

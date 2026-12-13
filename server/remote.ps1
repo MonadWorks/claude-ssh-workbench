@@ -6,42 +6,12 @@ function FullPath($value) {
   if ($value -notmatch '^[A-Za-z]:[\\/]') { throw 'Choose a full local Windows directory, for example C:\Projects' }
   return [IO.Path]::GetFullPath($value)
 }
-function SessionFiles {
-  $root = Join-Path $env:USERPROFILE '.claude\projects'
-  if (Test-Path -LiteralPath $root) {
-    Get-ChildItem -LiteralPath $root -Directory | ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Filter '*.jsonl' -File }
-  }
-}
 switch ($request.op) {
   'status' {
     $cli = Join-Path $env:USERPROFILE '.local\bin\claude.exe'
     $version = & $cli --version
     $auth = (& $cli auth status | Out-String | ConvertFrom-Json)
     $result = @{ online=$true; hostname=$env:COMPUTERNAME; version="$version"; loggedIn=[bool]$auth.loggedIn; authMethod=$auth.authMethod }
-  }
-  'sessions' {
-    $items = @()
-    foreach ($f in @(SessionFiles | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 100)) {
-      $cwd = ''; $title = ''; $custom = ''
-      $lines = @(Get-Content -LiteralPath $f.FullName -Encoding UTF8 -TotalCount 80)
-      $lines += @(Get-Content -LiteralPath $f.FullName -Encoding UTF8 -Tail 80)
-      foreach ($line in $lines) {
-        try { $row = $line | ConvertFrom-Json } catch { continue }
-        if ($row.cwd) { $cwd = [string]$row.cwd }
-        if ($row.type -eq 'custom-title' -and $row.customTitle) { $custom = [string]$row.customTitle }
-        if (!$title -and $row.type -eq 'user' -and !$row.isMeta -and !$row.isSidechain) {
-          if ($row.message.content -is [string]) { $title = $row.message.content }
-          else { $title = (@($row.message.content | Where-Object {$_.type -eq 'text'} | ForEach-Object {$_.text}) -join ' ') }
-          if ($title -match '^<') { $title = '' }
-        }
-      }
-      if (!$cwd) { continue }
-      if ($custom) { $title = $custom }
-      if (!$title) { $title = $f.BaseName }
-      if ($title.Length -gt 100) { $title = $title.Substring(0,100) }
-      $items += @{ id=$f.BaseName; title=$title; cwd=$cwd; updatedAt=$f.LastWriteTimeUtc.ToString('o'); size=$f.Length }
-    }
-    $result = @{sessions=@($items)}
   }
   'directory' {
     $p = FullPath $request.path

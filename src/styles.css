@@ -751,6 +751,11 @@ h2::after {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+.session-row .session-preview {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
 .session-row small {
   font: 10.5px/1.4 var(--mono);
   letter-spacing: 0.02em;

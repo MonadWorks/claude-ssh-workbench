@@ -1,0 +1,77 @@
+// Runs in Windows PowerShell's .NET Framework. Read native transcripts locally;
+// return only conversation labels and short text previews across SSH.
+using System;
+using System.IO;
+using System.Text;
+using System.Collections;
+using System.Collections.Generic;
+using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
+
+public static class WorkbenchTranscript {
+    static readonly Regex whitespace = new Regex(@"\s+");
+    static readonly Regex internalLabel = new Regex(@"^(?:workbench-)?[0-9a-f-]{36}$", RegexOptions.IgnoreCase);
+    static string Clean(string value) {
+        if (String.IsNullOrWhiteSpace(value)) return "";
+        var text = whitespace.Replace(value, " ").Trim();
+        if (text.StartsWith("<") || internalLabel.IsMatch(text) ||
+            text.StartsWith("This session is being continued from a previous conversation")) return "";
+        return text.Length <= 200 ? text : text.Substring(0, 200);
+    }
+    static object Get(IDictionary<string, object> row, string key) {
+        object value;
+        return row != null && row.TryGetValue(key, out value) ? value : null;
+    }
+    static string Prompt(object content) {
+        if (content is string) return Clean((string)content);
+        var blocks = content as IList;
+        if (blocks != null) foreach (var block in blocks) {
+            var part = block as IDictionary<string, object>;
+            if (Get(part, "type") as string != "text") continue;
+            var text = Clean(Get(part, "text") as string);
+            if (text.Length > 0) return text;
+        }
+        return "";
+    }
+    public static string[] Read(string file) {
+        string cwd = "", custom = "", auto = "", summary = "", first = "", latest = "";
+        var json = new JavaScriptSerializer();
+        using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read,
+                   FileShare.ReadWrite | FileShare.Delete, 65536, FileOptions.SequentialScan))
+        using (var reader = new StreamReader(stream, Encoding.UTF8, true, 65536)) {
+            string line;
+            while ((line = reader.ReadLine()) != null) {
+                // API snapshots and tool output can be megabytes long. Claude
+                // serializes one compact JSON object per line, with type near the start.
+                if (line.Length > 524288 || line.StartsWith("{\"type\":\"api-", StringComparison.Ordinal)) continue;
+                int prefix = Math.Min(2048, line.Length);
+                if (line.IndexOf("\"type\":\"user\"", 0, prefix, StringComparison.Ordinal) < 0 &&
+                    !line.StartsWith("{\"type\":\"custom-title\"") && !line.StartsWith("{\"type\":\"ai-title\"") &&
+                    !line.StartsWith("{\"type\":\"summary\"") && !line.StartsWith("{\"type\":\"last-prompt\"")) continue;
+                IDictionary<string, object> row;
+                try { row = json.DeserializeObject(line) as IDictionary<string, object>; }
+                catch (ArgumentException) { continue; }
+                catch (InvalidOperationException) { continue; }
+                if (Object.Equals(Get(row, "isSidechain"), true) || Object.Equals(Get(row, "isMeta"), true)) continue;
+                switch (Get(row, "type") as string) {
+                    case "custom-title": custom = Clean(Get(row, "customTitle") as string); break;
+                    case "ai-title": auto = Clean(Get(row, "aiTitle") as string); break;
+                    case "summary": summary = Clean(Get(row, "summary") as string); break;
+                    case "last-prompt":
+                        var last = Clean(Get(row, "lastPrompt") as string);
+                        if (last.Length > 0) latest = last;
+                        break;
+                    case "user":
+                        cwd = Get(row, "cwd") as string ?? cwd;
+                        var message = Get(row, "message") as IDictionary<string, object>;
+                        var text = Prompt(Get(message, "content"));
+                        if (text.Length > 0) { if (first.Length == 0) first = text; latest = text; }
+                        break;
+                }
+            }
+        }
+        foreach (var title in new[] { custom, auto, summary, first, latest })
+            if (cwd.Length > 0 && title.Length > 0) return new[] { cwd, title, latest };
+        return null;
+    }
+}

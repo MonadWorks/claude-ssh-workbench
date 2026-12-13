@@ -30,6 +30,8 @@ export function sshProcess(script: string): ChildProcessWithoutNullStreams {
     { stdio: "pipe" },
   );
 }
+const historyScript = readFileSync(path.join(ROOT, "server/history.ps1"), "utf8")
+  .replace("/* TRANSCRIPT_READER */", () => readFileSync(path.join(ROOT, "server/transcript.cs"), "utf8"));
 const bridge = readFileSync(path.join(ROOT, "server/remote.ps1"), "utf8");
 export async function remote<T>(
   request: Record<string, unknown>,
@@ -38,11 +40,20 @@ export async function remote<T>(
   const payload = Buffer.from(JSON.stringify(request), "utf8").toString(
     "base64",
   );
-  const child = sshProcess(
-    `$request=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${payload}')) | ConvertFrom-Json;\n` +
-      bridge,
-  );
-  child.stdin.end();
+  const script = `$request=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${payload}')) | ConvertFrom-Json;\n` +
+    (request.op === "sessions" ? historyScript : bridge);
+  const isHistory = request.op === "sessions";
+  // The history scanner and its file fingerprints can exceed the Windows
+  // command-line limit. Only this read uses compressed standard input.
+  const child = sshProcess(isHistory ? [
+    "$bytes=[Convert]::FromBase64String([Console]::In.ReadToEnd())",
+    "$stream=New-Object IO.MemoryStream(,$bytes)",
+    "$gzip=New-Object IO.Compression.GzipStream($stream,[IO.Compression.CompressionMode]::Decompress)",
+    "$reader=New-Object IO.StreamReader($gzip,[Text.Encoding]::UTF8)",
+    "& ([ScriptBlock]::Create($reader.ReadToEnd()))",
+  ].join(";") : script);
+  child.stdin.on("error", () => { /* close/error below reports the SSH failure */ });
+  child.stdin.end(isHistory ? gzipSync(script).toString("base64") : undefined);
   return new Promise((resolve, reject) => {
     let stdout = "",
       stderr = "";
@@ -78,10 +89,10 @@ export async function remote<T>(
     });
   });
 }
-export function cliArgs(s: Pick<Session, "id" | "persisted">): string[] {
-  return ["--dangerously-skip-permissions", s.persisted ? `--resume=${s.id}` : `--session-id=${s.id}`];
+export function cliArgs(s: Pick<Session, "id" | "persisted" | "conversationId">): string[] {
+  return ["--dangerously-skip-permissions", s.persisted ? `--resume=${s.conversationId || s.id}` : `--session-id=${s.id}`];
 }
-export function workerScript(s: Pick<Session, "id" | "cwd" | "persisted">): string {
+export function workerScript(s: Pick<Session, "id" | "cwd" | "persisted" | "conversationId">): string {
   return `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue';
   try {
     [Console]::InputEncoding=New-Object Text.UTF8Encoding; [Console]::OutputEncoding=New-Object Text.UTF8Encoding;
@@ -89,7 +100,8 @@ export function workerScript(s: Pick<Session, "id" | "cwd" | "persisted">): stri
     $env:Path="$env:USERPROFILE\\.local\\bin;"+[Environment]::GetEnvironmentVariable('Path','Machine')+';'+[Environment]::GetEnvironmentVariable('Path','User');
     $env:TERM='xterm-256color'; $env:COLORTERM='truecolor';
     Set-Location -LiteralPath ${psQuote(s.cwd)};
-    $id=${psQuote(s.id)};
+    $terminalId=${psQuote(s.id)};
+    $id=${psQuote(s.conversationId || s.id)};
     $root=Join-Path $env:USERPROFILE '.claude\\projects';
     $saved=@(if(Test-Path -LiteralPath $root) {
       Get-ChildItem -LiteralPath $root -Directory | Where-Object {
@@ -106,11 +118,11 @@ export function workerScript(s: Pick<Session, "id" | "cwd" | "persisted">): stri
 }
 const persistentTerminal = readFileSync(path.join(ROOT, "server/persistent-terminal.ps1"), "utf8")
   .split("\n").filter((line) => !line.trimStart().startsWith("#")).join("\n");
-export function terminalScript(s: Pick<Session, "id" | "cwd" | "persisted">): string {
-  return `$sessionId=${psQuote(s.id)}; $workspace=${psQuote(s.cwd)};\n` +
+export function terminalScript(s: Pick<Session, "id" | "cwd" | "persisted" | "conversationId">): string {
+  return `$terminalId=${psQuote(s.id)}; $sessionId=${psQuote(s.conversationId || s.id)}; $workspace=${psQuote(s.cwd)};\n` +
     `$workerScript=${psQuote(workerScript(s))};\n` + persistentTerminal;
 }
-export function terminalSshArgs(s: Pick<Session, "id" | "cwd" | "persisted">): string[] {
+export function terminalSshArgs(s: Pick<Session, "id" | "cwd" | "persisted" | "conversationId">): string[] {
   // Windows' SSH shell has a small command-line limit. Compress the bootstrap
   // rather than truncating paths or transferring a mutable shared script.
   const packed = gzipSync(Buffer.from(terminalScript(s), "utf8"), { level: 9 }).toString("base64");
