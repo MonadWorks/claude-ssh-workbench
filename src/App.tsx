@@ -28,7 +28,7 @@ function Stardate() {
 export default function App() {
   const w = useWorkbench();
   const terminal = useRef<TerminalHandle>(null);
-  const [cwd, setCwd] = useState<string | null>(null);
+  const [newSessionCwd, setNewSessionCwd] = useState<string | null>(null);
   const [motion, setMotion] = useMotion();
   const s = w.session;
   const { opening, openError } = w.view;
@@ -37,7 +37,9 @@ export default function App() {
     ? [...w.open, w.view] : w.open;
   const status = openError ? "error" : opening ? "connecting" : s?.status;
   const terminalCwd = opening?.cwd ?? s?.cwd;
-  const project = cwd ?? terminalCwd ?? w.config?.defaultCwd ?? "";
+  // A running Claude session can cd into an untrusted subdirectory.
+  // Only the user's explicit directory choice overrides the launch root.
+  const project = newSessionCwd ?? w.config?.defaultCwd ?? "";
   const workspace = useRef<HTMLElement>(null);
   const energy = useRef<HTMLElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -121,10 +123,13 @@ export default function App() {
         pendingTitles={w.pendingTitles} onRename={w.rename}
         positions={w.sidebarPositions} onMove={w.move}
         historyError={w.historyError} refreshing={w.refreshing} onRefresh={() => void w.refresh()}
-        onCwd={setCwd} onCreate={() => void w.create(project)}
+        onCwd={setNewSessionCwd} onCreate={() => {
+          setNewSessionCwd(null);
+          void w.create(project);
+        }}
         onResume={(item, term) => {
           if (term?.id === w.selected) terminal.current?.focus();
-          setCwd(null); void w.resume(item, term);
+          setNewSessionCwd(null); void w.resume(item, term);
         }} />
       <div className="viewport">
         <i className="energy" ref={energy} aria-hidden="true" />
@@ -137,7 +142,7 @@ export default function App() {
                 <button title={title} aria-current={tab.key === w.view.key || undefined}
                   onClick={() => {
                     if (tab.key === w.view.key) terminal.current?.focus();
-                    setCwd(null); w.focusSession(current);
+                    setNewSessionCwd(null); w.focusSession(current);
                   }}>{title}</button>
                 <button title={`Close ${title}`} aria-label={`Close terminal · ${title}`}
                   onClick={() => {
@@ -191,7 +196,7 @@ export default function App() {
           {uplink.dragging ? <DropZone host={host} /> : null}
         </div>
       </div>
-      {project ? <FilePanel key={`${w.view.key}:${terminalCwd || project}`} cwd={terminalCwd || project} onAttach={(path) => {
+      {terminalCwd || project ? <FilePanel key={`${w.view.key}:${terminalCwd || project}`} cwd={terminalCwd || project} onAttach={(path) => {
         if (!terminal.current?.paste(path)) w.setError("Wait for the terminal to connect before inserting a path.");
       }} /> : null}
     </main>

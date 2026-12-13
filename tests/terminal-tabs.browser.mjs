@@ -14,8 +14,9 @@ test("switching between open terminals preserves the screen, draft and SSH proce
   const stateDir = await mkdtemp(path.join(os.tmpdir(), "workbench-browser-"));
   t.after(() => rm(stateDir, { recursive: true, force: true }));
   const ids = Array.from({ length: 9 }, (_, i) => "10000000-2000-4000-8000-00000000000" + i);
+  const defaultCwd = "C:\\Projects";
   const history = ids.map((id, i) => ({
-    id, title: "Topic " + i, cwd: "C:\\Demo", size: 100,
+    id, title: "Topic " + i, cwd: "C:\\Demo\\results\\coverage", size: 100,
     lastUserAt: 100 + i, updatedAt: "2026-01-01T00:00:00Z",
   }));
   await writeFile(path.join(stateDir, "history.json"), JSON.stringify({ host: "fixture", sessions: history }));
@@ -35,7 +36,7 @@ test("switching between open terminals preserves the screen, draft and SSH proce
   await new Promise((resolve) => probe.close(resolve));
   const base = "http://127.0.0.1:" + port;
   const service = spawn(process.execPath, ["--import", "tsx", "server/index.ts"], {
-    env: { ...process.env, PORT: String(port), SSH_HOST: "fixture", WORKBENCH_STATE_DIR: stateDir,
+    env: { ...process.env, PORT: String(port), SSH_HOST: "fixture", REMOTE_WORKSPACE: defaultCwd, WORKBENCH_STATE_DIR: stateDir,
       PATH: stateDir + path.delimiter + process.env.PATH },
     stdio: ["ignore", "ignore", "inherit"],
   });
@@ -126,6 +127,26 @@ test("switching between open terminals preserves the screen, draft and SSH proce
   await active.getByRole("button", { name: "Reconnect" }).click(); await count(8);
   await close(8); await count(7);
   assert.equal(await page.locator(".vb-title").innerText(), history[7].title);
+
+  // A resumed session's working directory may have changed after launch.
+  const project = page.getByLabel("Project directory", { exact: true });
+  const create = page.getByRole("button", { name: "New session", exact: true });
+  const launch = async (expected) => {
+    const response = page.waitForResponse((res) => res.url() === base + "/api/sessions");
+    await create.click();
+    assert.equal((await (await response).json()).cwd, expected);
+    await count(8);
+    assert.equal(await page.locator(".vb-path").innerText(), expected);
+    await page.getByRole("button", { name: "Disconnect", exact: true }).click();
+    await count(7);
+  };
+  assert.equal(await page.locator(".vb-path").innerText(), history[7].cwd);
+  assert.equal(await project.inputValue(), defaultCwd);
+  await launch(defaultCwd);
+  await project.fill("C:\\Custom");
+  await launch("C:\\Custom");
+  assert.equal(await project.inputValue(), defaultCwd);
+  assert.equal(await page.locator(".vb-path").innerText(), history[7].cwd);
   assert.deepEqual(errors, []);
   await page.close();
   for (let i = 0; i < 50; i++) {
