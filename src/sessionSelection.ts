@@ -12,6 +12,20 @@ export function displayTitle(s: Pick<Session, "title" | "cwd" | "preview">) {
   return (s.cwd.split(/[\\/]/).filter(Boolean).at(-1) || "Project") + " · Untitled conversation";
 }
 
+// Match directory boundaries on the remote Windows host, never words from a prompt.
+export function batchDirectoryFilter(workspace: string, directories = "") {
+  const normalize = (path: string) => path.replace(/\\/g, "/").replace(/\/+/g, "/")
+    .replace(/\/$/, "").toLowerCase();
+  const roots = directories.split(";").map((dir) => dir.trim())
+    .filter((dir) => dir && !/^(?:[a-z]:|[\\/])|(?:^|[\\/])\.{1,2}(?:[\\/]|$)/i.test(dir))
+    .map((dir) => normalize(workspace + "/" + dir));
+  return (cwd: string) => {
+    if (!workspace || !roots.length) return false;
+    const path = normalize(cwd);
+    return roots.some((root) => path === root || path.startsWith(root + "/"));
+  };
+}
+
 export function conversationRows(sessions: Session[], history: HistoryItem[], selected: string, positions: SidebarPositions = {}) {
   const rows = new Map<string, { item: HistoryItem; terminal?: Session }>(
     history.map((item) => [item.id, { item }]));

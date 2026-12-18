@@ -120,6 +120,7 @@ export default function App() {
     </div> : null}
     <main className="workspace" ref={workspace}>
       <SessionSidebar opening={opening?.resumeId} openFailed={Boolean(openError)} sessions={w.sessions} history={w.history} selected={w.selected} cwd={project}
+        workspace={w.config?.defaultCwd ?? ""} batchDirectories={import.meta.env.VITE_BATCH_SESSION_DIRS}
         pendingTitles={w.pendingTitles} onRename={w.rename}
         positions={w.sidebarPositions} onMove={w.move}
         historyError={w.historyError} refreshing={w.refreshing} onRefresh={() => void w.refresh()}

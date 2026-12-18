@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { HistoryItem, Session, SidebarPosition, SidebarPositions } from "../../shared/types";
-import { conversationRows, displayTitle } from "../sessionSelection";
+import { batchDirectoryFilter, conversationRows, displayTitle } from "../sessionSelection";
 import { cssVars } from "../motion";
 
 export const STATUS_LABELS: Record<Session["status"], string> = {
@@ -19,6 +19,8 @@ interface Props {
   opening?: string;
   openFailed: boolean;
   cwd: string;
+  workspace: string;
+  batchDirectories?: string;
   onCwd: (cwd: string) => void;
   onResume: (s: HistoryItem, terminal?: Session) => void;
   onCreate: () => void;
@@ -34,20 +36,26 @@ export function SessionSidebar(p: Props) {
   const [saving, setSaving] = useState(false);
   const [renameError, setRenameError] = useState("");
   const [bottomOpen, setBottomOpen] = useState(false);
+  const [batchOpen, setBatchOpen] = useState(false);
   const rows = conversationRows(p.sessions, p.history, p.selected || p.opening || "", p.positions);
+  const inBatch = batchDirectoryFilter(p.workspace, p.batchDirectories);
+  const batchIds = new Set(rows.filter(({ item }) => p.positions[item.id] !== "recent" && inBatch(item.cwd))
+    .map(({ item }) => item.id));
   const query = search.trim().toLocaleLowerCase();
   const visible = rows.filter(({ item }) => [p.pendingTitles[item.id] || displayTitle(item), item.preview, item.cwd]
     .some((value) => value?.toLocaleLowerCase().includes(query)));
-  const projectPaths = [...new Set(rows.map(({ item }) => item.cwd))];
-  const recent = visible.filter(({ item }) => p.positions[item.id] !== "bottom");
-  const byId = new Map(visible.map((row) => [row.item.id, row]));
+  const projectPaths = [...new Set(rows.filter(({ item }) => !batchIds.has(item.id)).map(({ item }) => item.cwd))];
+  const batch = visible.filter(({ item }) => batchIds.has(item.id));
+  const regular = visible.filter(({ item }) => !batchIds.has(item.id));
+  const recent = regular.filter(({ item }) => p.positions[item.id] !== "bottom");
+  const byId = new Map(regular.map((row) => [row.item.id, row]));
   const bottom = Object.keys(p.positions).flatMap((id) => {
     const row = byId.get(id);
     return p.positions[id] === "bottom" && row ? [row] : [];
   });
   function renderRow({ item, terminal }: (typeof rows)[number], i: number) {
     const title = p.pendingTitles[item.id] || displayTitle(item);
-    const atBottom = p.positions[item.id] === "bottom";
+    const atBottom = p.positions[item.id] === "bottom" || batchIds.has(item.id);
     const moveLabel = atBottom ? "Return to recent" : "Move to bottom";
     const project = item.cwd.split(/[\\/]/).filter(Boolean).at(-1) || item.cwd;
     if (editing === item.id) return <form key={item.id} className="session-name-form" onSubmit={async (e) => {
@@ -144,6 +152,15 @@ export function SessionSidebar(p: Props) {
             </button>}
           <div id="bottom-session-list" hidden={!query && !bottomOpen}>
             {(query || bottomOpen) ? bottom.map(renderRow) : null}
+          </div>
+        </section>}
+        {batch.length > 0 && <section className="bottom-sessions" aria-label="Batch sessions">
+          <button className="bottom-toggle" aria-expanded={batchOpen} aria-controls="batch-session-list"
+            onClick={() => setBatchOpen(!batchOpen)}>
+            <span aria-hidden="true">{batchOpen ? "▾" : "▸"}</span> Batch sessions ({batch.length})
+          </button>
+          <div id="batch-session-list" hidden={!batchOpen}>
+            {batchOpen ? batch.map(renderRow) : null}
           </div>
         </section>}
         {!visible.length ? <p className="muted void-note">

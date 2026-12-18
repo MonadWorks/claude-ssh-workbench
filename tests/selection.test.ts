@@ -1,11 +1,45 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { conversationRows, displayTitle } from "../src/sessionSelection.ts";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { SessionSidebar } from "../src/components/SessionSidebar.tsx";
+import { batchDirectoryFilter, conversationRows, displayTitle } from "../src/sessionSelection.ts";
 import type { HistoryItem, Session } from "../shared/types.ts";
 
 const base = { cwd: "C:\\Projects\\demo", updatedAt: "2026-01-01T02:00:00Z" };
 const terminal: Session = { ...base, id: "original", title: "New session", status: "idle", persisted: true };
 const saved: HistoryItem = { ...base, id: "switched", title: "修复导出", preview: "检查分页", size: 100 };
+
+test("batch roots are opt-in, relative to the workspace and respect Windows directory boundaries", () => {
+  const batch = batchDirectoryFilter("C:\\Projects\\", " demo/.local/runs/ ; studies\\jobs ; ; ../other ; / ; .");
+  assert.ok(batch("c:\\PROJECTS\\demo\\.local\\runs"));
+  assert.ok(batch("C:/projects/demo/.local/runs/next/job-1"));
+  assert.ok(batch("C:\\projects\\studies\\jobs\\task"));
+  assert.equal(batch("C:\\Projects\\demo"), false);
+  assert.equal(batch("C:\\Projects\\demo\\.local\\runs-manual"), false);
+  assert.equal(batch("C:\\Other\\demo\\.local\\runs"), false);
+  assert.equal(batchDirectoryFilter(base.cwd)("C:\\Projects\\demo\\runs"), false);
+});
+
+test("batch history stays folded across refresh and can be restored individually", () => {
+  const main = { ...saved, title: "Conference plan" };
+  const job = { ...main, cwd: base.cwd + "\\jobs\\01", id: "job", title: "Worker 01", lastUserAt: 100 };
+  const next = { ...job, cwd: base.cwd + "\\jobs\\02", id: "next", title: "Worker 02", lastUserAt: 200 };
+  const render = (restore: boolean) => renderToStaticMarkup(createElement(SessionSidebar, {
+    sessions: [], history: [next, job, main], selected: "", openFailed: false, pendingTitles: {},
+    workspace: "C:\\Projects", batchDirectories: "demo/jobs", cwd: next.cwd,
+    positions: { job: restore ? "recent" : "bottom" }, refreshing: false, historyError: "",
+    onRefresh() {}, onCreate() {}, onCwd() {}, onResume() {}, async onMove() {}, async onRename() {},
+  }));
+  const folded = render(false);
+  assert.match(folded, /Conference plan/);
+  assert.match(folded, /Batch sessions \(2\)/);
+  assert.doesNotMatch(folded, /Worker 0|<option value="[^"]*jobs/);
+  const restored = render(true);
+  assert.match(restored, /Worker 01/);
+  assert.match(restored, /Batch sessions \(1\)/);
+  assert.doesNotMatch(restored, /Worker 02/);
+});
 
 test("a native switch highlights the right conversation while the original remains independently resumable", () => {
   const rows = conversationRows([{ ...terminal, conversationId: "switched" }],
